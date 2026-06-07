@@ -1,17 +1,24 @@
 #ifndef HARDWARE_H
 #define HARDWARE_H
 
-// GPIO pins for the 6 relays on Seeed XIAO ESP32-S3
-// D0=GPIO1, D1=GPIO2, D2=GPIO3, D3=GPIO4, D4=GPIO5, D5=GPIO6, D8=GPIO7, D9=GPIO8
-// D6=GPIO43(TX) en D7=GPIO44(RX) worden vrijgehouden voor UART/debugging
+// GPIO pins for 8 relays on LILYGO T7-S3
+// GPIO2 = battery detection, GPIO17 = LED, GPIO43/44 = UART — niet gebruiken
 #define RELAY_1_GPIO GPIO_NUM_1
-#define RELAY_2_GPIO GPIO_NUM_2
-#define RELAY_3_GPIO GPIO_NUM_3
-#define RELAY_4_GPIO GPIO_NUM_4
-#define RELAY_5_GPIO GPIO_NUM_5
-#define RELAY_6_GPIO GPIO_NUM_6
-#define RELAY_7_GPIO GPIO_NUM_7
-#define RELAY_8_GPIO GPIO_NUM_8
+#define RELAY_2_GPIO GPIO_NUM_3
+#define RELAY_3_GPIO GPIO_NUM_4
+#define RELAY_4_GPIO GPIO_NUM_5
+#define RELAY_5_GPIO GPIO_NUM_6
+#define RELAY_6_GPIO GPIO_NUM_7
+#define RELAY_7_GPIO GPIO_NUM_8
+#define RELAY_8_GPIO GPIO_NUM_9
+
+// I2C bus voor PCF8574 schakelaars- en LED-chips
+#define I2C_SDA_GPIO          GPIO_NUM_21
+#define I2C_SCL_GPIO          GPIO_NUM_38
+
+// PCF8574T I2C adressen (A0/A1/A2 via jumperweerstand)
+#define PCF8574_ADDR_SWITCHES 0x20   // schakelaars: A0=A1=A2=GND
+#define PCF8574_ADDR_LEDS     0x21   // LED's:       A0=VCC, A1=A2=GND
 
 #define NUM_RELAYS 8
 

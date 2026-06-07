@@ -5,6 +5,7 @@
 #include <esp_log.h>
 #include <esp_err.h>
 #include <string.h>
+#include "driver/i2c_master.h"
 
 #include "hardware.h"
 #include "relay.h"
@@ -24,8 +25,8 @@ static uint8_t s_override_state = 0; // Bitmask: desired state during override
 static uint8_t s_override_base_schedule = 0; // Bitmask: schedule state at the moment of activation
 static uint8_t s_override_base_valid = 0; // Bitmask: 1 if base schedule state has been captured
 
-// Forward declaration for websocket update. This function needs to be implemented.
 void ws_broadcast_all_relay_states(void);
+static void leds_update(void);
 
 
 void relay_override_set(uint8_t relay_index, bool on)
@@ -42,6 +43,7 @@ void relay_override_set(uint8_t relay_index, bool on)
     }
 
     relay_set_state(relay_index, on);
+    leds_update();
     ws_broadcast_all_relay_states();
     ESP_LOGI(TAG, "Override active for relay %d: state %s", relay_index + 1, on ? "ON" : "OFF");
 }
@@ -58,6 +60,91 @@ void relay_override_cancel(uint8_t relay_index)
     s_override_active &= ~(1 << relay_index);
     ws_broadcast_all_relay_states();
     ESP_LOGI(TAG, "Override for relay %d cancelled by user", relay_index + 1);
+}
+
+/* ── PCF8574 I2C ─────────────────────────────────────────────────────────── */
+static i2c_master_bus_handle_t s_i2c_bus;
+static i2c_master_dev_handle_t s_pcf_switches;
+static i2c_master_dev_handle_t s_pcf_leds;
+
+static void pcf8574_init(void)
+{
+    i2c_master_bus_config_t bus_cfg = {
+        .clk_source        = I2C_CLK_SRC_DEFAULT,
+        .i2c_port          = I2C_NUM_0,
+        .scl_io_num        = I2C_SCL_GPIO,
+        .sda_io_num        = I2C_SDA_GPIO,
+        .glitch_ignore_cnt = 7,
+        .flags.enable_internal_pullup = true,
+    };
+    ESP_ERROR_CHECK(i2c_new_master_bus(&bus_cfg, &s_i2c_bus));
+
+    i2c_device_config_t sw_dev = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address  = PCF8574_ADDR_SWITCHES,
+        .scl_speed_hz    = 100000,
+    };
+    ESP_ERROR_CHECK(i2c_master_bus_add_device(s_i2c_bus, &sw_dev, &s_pcf_switches));
+
+    i2c_device_config_t led_dev = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address  = PCF8574_ADDR_LEDS,
+        .scl_speed_hz    = 100000,
+    };
+    ESP_ERROR_CHECK(i2c_master_bus_add_device(s_i2c_bus, &led_dev, &s_pcf_leds));
+
+    // Schakelaar-chip: alle pinnen hoog (quasi-bidirectionele input met pull-up)
+    uint8_t all_high = 0xFF;
+    ESP_ERROR_CHECK(i2c_master_transmit(s_pcf_switches, &all_high, 1, 50));
+
+    // LED-chip: alle LED's uit (active low: PCF8574 sinkt stroom, 0 = aan)
+    uint8_t all_off = 0xFF;
+    ESP_ERROR_CHECK(i2c_master_transmit(s_pcf_leds, &all_off, 1, 50));
+}
+
+// Bedrading LED-chip: VCC -> weerstand -> LED -> PCF8574-pin (active low, sinkt stroom)
+static void leds_update(void)
+{
+    uint8_t data = ~relay_get_all_states();
+    i2c_master_transmit(s_pcf_leds, &data, 1, 50);
+}
+
+/* ── Switch Task ─────────────────────────────────────────────────────────── */
+static void switch_task(void *arg)
+{
+    // Lees beginstatus; pas toe zonder override zodat het schema kan sturen
+    uint8_t port = 0xFF;
+    i2c_master_receive(s_pcf_switches, &port, 1, 50);
+    uint8_t debounced = ~port; // invert: PCF8574-pin laag = schakelaar gesloten = actief
+
+    for (int i = 0; i < NUM_RELAYS; i++)
+        relay_set_state(i, (debounced >> i) & 1);
+    leds_update();
+
+    uint8_t last_raw = debounced;
+
+    while (true) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+
+        port = 0xFF;
+        if (i2c_master_receive(s_pcf_switches, &port, 1, 50) != ESP_OK)
+            continue;
+        uint8_t raw = ~port;
+
+        // Accepteer verandering pas na 2 opeenvolgende gelijke metingen (100ms debounce)
+        if (raw == last_raw) {
+            uint8_t changed = raw ^ debounced;
+            for (int i = 0; i < NUM_RELAYS; i++) {
+                if ((changed >> i) & 1) {
+                    bool on = (raw >> i) & 1;
+                    relay_override_set(i, on);
+                    ESP_LOGI(TAG, "Schakelaar %d -> %s", i + 1, on ? "AAN" : "UIT");
+                }
+            }
+            debounced = raw;
+        }
+        last_raw = raw;
+    }
 }
 
 /* ── Schedule Check ────────────────────────────────────────────────────── */
@@ -118,6 +205,7 @@ static void check_relay_schedule(void)
     }
 
     if (state_changed) {
+        leds_update();
         ws_broadcast_all_relay_states();
     }
 }
@@ -149,6 +237,9 @@ void app_main(void)
 {
     ESP_ERROR_CHECK(settings_init());
     ESP_ERROR_CHECK(relay_init());
+    pcf8574_init();
+
+    xTaskCreate(switch_task, "switch_task", 4096, NULL, 5, NULL);
 
     ESP_ERROR_CHECK(wifi_manager_init(wifi_event_cb));
     ESP_ERROR_CHECK(wifi_manager_start());
