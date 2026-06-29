@@ -6,6 +6,7 @@
 #include <esp_err.h>
 #include <string.h>
 #include "driver/i2c_master.h"
+#include "driver/gpio.h"
 
 #include "hardware.h"
 #include "relay.h"
@@ -66,12 +67,39 @@ void relay_override_cancel(uint8_t relay_index)
     ESP_LOGI(TAG, "Override for relay %d cancelled by user", relay_index + 1);
 }
 
-/* ── PCF8574 I2C ─────────────────────────────────────────────────────────── */
-static i2c_master_bus_handle_t s_i2c_bus;
-static i2c_master_dev_handle_t s_pcf_switches;
-static i2c_master_dev_handle_t s_pcf_leds;
+/* ── MCP23017 I2C ────────────────────────────────────────────────────────── */
+// Registers (IOCON.BANK=0, default layout)
+#define MCP23017_IODIRA   0x00
+#define MCP23017_IODIRB   0x01
+#define MCP23017_GPINTENA 0x04
+#define MCP23017_INTCONA  0x08
+#define MCP23017_GPPUA    0x0C
+#define MCP23017_GPIOA    0x12
+#define MCP23017_GPIOB    0x13
 
-static void pcf8574_init(void)
+static i2c_master_bus_handle_t s_i2c_bus;
+static i2c_master_dev_handle_t s_mcp23017;
+static TaskHandle_t s_switch_task_handle;
+
+static esp_err_t mcp_write_reg(uint8_t reg, uint8_t value)
+{
+    uint8_t buf[2] = { reg, value };
+    return i2c_master_transmit(s_mcp23017, buf, sizeof(buf), 50);
+}
+
+static esp_err_t mcp_read_reg(uint8_t reg, uint8_t *value)
+{
+    return i2c_master_transmit_receive(s_mcp23017, &reg, 1, value, 1, 50);
+}
+
+static void IRAM_ATTR mcp23017_isr_handler(void *arg)
+{
+    BaseType_t woken = pdFALSE;
+    vTaskNotifyGiveFromISR(s_switch_task_handle, &woken);
+    portYIELD_FROM_ISR(woken);
+}
+
+static void mcp23017_init(void)
 {
     i2c_master_bus_config_t bus_cfg = {
         .clk_source        = I2C_CLK_SRC_DEFAULT,
@@ -83,71 +111,72 @@ static void pcf8574_init(void)
     };
     ESP_ERROR_CHECK(i2c_new_master_bus(&bus_cfg, &s_i2c_bus));
 
-    i2c_device_config_t sw_dev = {
+    i2c_device_config_t dev_cfg = {
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-        .device_address  = PCF8574_ADDR_SWITCHES,
+        .device_address  = MCP23017_ADDR,
         .scl_speed_hz    = 100000,
     };
-    ESP_ERROR_CHECK(i2c_master_bus_add_device(s_i2c_bus, &sw_dev, &s_pcf_switches));
+    ESP_ERROR_CHECK(i2c_master_bus_add_device(s_i2c_bus, &dev_cfg, &s_mcp23017));
 
-    i2c_device_config_t led_dev = {
-        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-        .device_address  = PCF8574_ADDR_LEDS,
-        .scl_speed_hz    = 100000,
+    ESP_ERROR_CHECK(mcp_write_reg(MCP23017_IODIRA,   0xFF)); // PORTA: schakelaars = input
+    ESP_ERROR_CHECK(mcp_write_reg(MCP23017_GPPUA,    0xFF)); // PORTA: interne pull-up aan
+    ESP_ERROR_CHECK(mcp_write_reg(MCP23017_INTCONA,  0x00)); // interrupt bij wijziging t.o.v. vorige waarde
+    ESP_ERROR_CHECK(mcp_write_reg(MCP23017_GPINTENA, 0xFF)); // interrupt-on-change aan voor alle PORTA-pinnen
+    ESP_ERROR_CHECK(mcp_write_reg(MCP23017_IODIRB,   0x00)); // PORTB: LED's = output
+    ESP_ERROR_CHECK(mcp_write_reg(MCP23017_GPIOB,    0xFF)); // PORTB: alle LED's uit
+
+    // INTA: active low, push-pull. Lezen van GPIOA wist de interrupt.
+    gpio_config_t int_cfg = {
+        .pin_bit_mask = 1ULL << MCP23017_INT_GPIO,
+        .mode         = GPIO_MODE_INPUT,
+        .pull_up_en   = GPIO_PULLUP_ENABLE,
+        .intr_type    = GPIO_INTR_NEGEDGE,
     };
-    ESP_ERROR_CHECK(i2c_master_bus_add_device(s_i2c_bus, &led_dev, &s_pcf_leds));
-
-    // Schakelaar-chip: alle pinnen hoog (quasi-bidirectionele input met pull-up)
-    uint8_t all_high = 0xFF;
-    ESP_ERROR_CHECK(i2c_master_transmit(s_pcf_switches, &all_high, 1, 50));
-
-    // LED-chip: alle LED's uit (active low: PCF8574 sinkt stroom, 0 = aan)
-    uint8_t all_off = 0xFF;
-    ESP_ERROR_CHECK(i2c_master_transmit(s_pcf_leds, &all_off, 1, 50));
+    ESP_ERROR_CHECK(gpio_config(&int_cfg));
+    ESP_ERROR_CHECK(gpio_install_isr_service(0));
+    ESP_ERROR_CHECK(gpio_isr_handler_add(MCP23017_INT_GPIO, mcp23017_isr_handler, NULL));
 }
 
-// Bedrading LED-chip: VCC -> weerstand -> LED -> PCF8574-pin (active low, sinkt stroom)
+// Bedrading LED's: VCC -> weerstand -> LED -> PORTB-pin (active low, pin sinkt stroom)
 static void leds_update(void)
 {
-    uint8_t data = ~relay_get_all_states();
-    i2c_master_transmit(s_pcf_leds, &data, 1, 50);
+    mcp_write_reg(MCP23017_GPIOB, ~relay_get_all_states());
 }
 
 /* ── Switch Task ─────────────────────────────────────────────────────────── */
 static void switch_task(void *arg)
 {
-    // Lees beginstatus; pas toe zonder override zodat het schema kan sturen
+    s_switch_task_handle = xTaskGetCurrentTaskHandle();
+
+    // Lees beginstatus (wist ook een eventuele latente interrupt); pas toe zonder
+    // override zodat het schema kan sturen
     uint8_t port = 0xFF;
-    i2c_master_receive(s_pcf_switches, &port, 1, 50);
-    uint8_t debounced = ~port; // invert: PCF8574-pin laag = schakelaar gesloten = actief
+    mcp_read_reg(MCP23017_GPIOA, &port);
+    uint8_t debounced = ~port; // invert: PORTA-pin laag = schakelaar gesloten = actief
 
     for (int i = 0; i < NUM_RELAYS; i++)
         relay_set_state(i, (debounced >> i) & 1);
     leds_update();
 
-    uint8_t last_raw = debounced;
-
     while (true) {
-        vTaskDelay(pdMS_TO_TICKS(50));
+        // Wacht op interrupt vanaf de MCP23017 (geen polling)
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        vTaskDelay(pdMS_TO_TICKS(20)); // laat contactbounce uitdempen
 
         port = 0xFF;
-        if (i2c_master_receive(s_pcf_switches, &port, 1, 50) != ESP_OK)
+        if (mcp_read_reg(MCP23017_GPIOA, &port) != ESP_OK) // leest + wist de interrupt
             continue;
         uint8_t raw = ~port;
 
-        // Accepteer verandering pas na 2 opeenvolgende gelijke metingen (100ms debounce)
-        if (raw == last_raw) {
-            uint8_t changed = raw ^ debounced;
-            for (int i = 0; i < NUM_RELAYS; i++) {
-                if ((changed >> i) & 1) {
-                    bool on = (raw >> i) & 1;
-                    relay_override_set(i, on);
-                    ESP_LOGI(TAG, "Schakelaar %d -> %s", i + 1, on ? "AAN" : "UIT");
-                }
+        uint8_t changed = raw ^ debounced;
+        for (int i = 0; i < NUM_RELAYS; i++) {
+            if ((changed >> i) & 1) {
+                bool on = (raw >> i) & 1;
+                relay_override_set(i, on);
+                ESP_LOGI(TAG, "Schakelaar %d -> %s", i + 1, on ? "AAN" : "UIT");
             }
-            debounced = raw;
         }
-        last_raw = raw;
+        debounced = raw;
     }
 }
 
@@ -248,7 +277,7 @@ void app_main(void)
     ESP_ERROR_CHECK(settings_init());
     ESP_ERROR_CHECK(relay_init());
     status_led_init();
-    pcf8574_init();
+    mcp23017_init();
 
     xTaskCreate(switch_task, "switch_task", 4096, NULL, 5, NULL);
 

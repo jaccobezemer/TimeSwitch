@@ -19,9 +19,10 @@
 #define I2C_SDA_GPIO          GPIO_NUM_21
 #define I2C_SCL_GPIO          GPIO_NUM_38
 
-// PCF8574T I2C adressen (A0/A1/A2 via jumperweerstand)
-#define PCF8574_ADDR_SWITCHES 0x20   // schakelaars: A0=A1=A2=GND
-#define PCF8574_ADDR_LEDS     0x21   // LED's:       A0=VCC, A1=A2=GND
+// MCP23017 I2C adres (A0/A1/A2 via jumperweerstand naar GND)
+// PORTA = schakelaars (input, interne pull-up), PORTB = LED's (output)
+#define MCP23017_ADDR    0x20
+#define MCP23017_INT_GPIO GPIO_NUM_11   // INTA, active low, push-pull
 
 #define NUM_RELAYS 8
 
