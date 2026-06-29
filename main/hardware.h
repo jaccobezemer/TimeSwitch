@@ -15,6 +15,16 @@
 // Status LED (WS2812B RGB, aangestuurd via RMT)
 #define STATUS_LED_GPIO       GPIO_NUM_10
 
+// 1.3" TFT display (GMT130-V1.0, ST7789, 240x240, SPI: GND/VCC/SCK/SDA/RES/DC/BLK)
+// Geen apart CS-pin — op de module vast naar GND, dus altijd geselecteerd.
+#define DISPLAY_SCLK_GPIO     GPIO_NUM_12
+#define DISPLAY_MOSI_GPIO     GPIO_NUM_13
+#define DISPLAY_DC_GPIO       GPIO_NUM_15
+#define DISPLAY_RST_GPIO      GPIO_NUM_16
+#define DISPLAY_BLK_GPIO      GPIO_NUM_18
+#define DISPLAY_H_RES         240
+#define DISPLAY_V_RES         240
+
 // I2C bus voor PCF8574 schakelaars- en LED-chips
 #define I2C_SDA_GPIO          GPIO_NUM_21
 #define I2C_SCL_GPIO          GPIO_NUM_38

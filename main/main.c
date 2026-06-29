@@ -16,6 +16,8 @@
 #include "time_sync.h"
 #include "ota_server.h"
 #include "status_led.h"
+#include "display.h"
+#include "ds1307.h"
 
 static const char* TAG = "main";
 
@@ -99,7 +101,11 @@ static void IRAM_ATTR mcp23017_isr_handler(void *arg)
     portYIELD_FROM_ISR(woken);
 }
 
-static void mcp23017_init(void)
+static bool s_mcp23017_present = false;
+
+// Geeft false terug als de chip niet reageert (bv. bedieningsprintje nog niet
+// aangesloten) zonder het apparaat te laten crashen — relais/schema blijven werken.
+static bool mcp23017_init(void)
 {
     i2c_master_bus_config_t bus_cfg = {
         .clk_source        = I2C_CLK_SRC_DEFAULT,
@@ -118,12 +124,20 @@ static void mcp23017_init(void)
     };
     ESP_ERROR_CHECK(i2c_master_bus_add_device(s_i2c_bus, &dev_cfg, &s_mcp23017));
 
-    ESP_ERROR_CHECK(mcp_write_reg(MCP23017_IODIRA,   0xFF)); // PORTA: schakelaars = input
-    ESP_ERROR_CHECK(mcp_write_reg(MCP23017_GPPUA,    0xFF)); // PORTA: interne pull-up aan
-    ESP_ERROR_CHECK(mcp_write_reg(MCP23017_INTCONA,  0x00)); // interrupt bij wijziging t.o.v. vorige waarde
-    ESP_ERROR_CHECK(mcp_write_reg(MCP23017_GPINTENA, 0xFF)); // interrupt-on-change aan voor alle PORTA-pinnen
-    ESP_ERROR_CHECK(mcp_write_reg(MCP23017_IODIRB,   0x00)); // PORTB: LED's = output
-    ESP_ERROR_CHECK(mcp_write_reg(MCP23017_GPIOB,    0xFF)); // PORTB: alle LED's uit
+    esp_err_t err = ESP_OK;
+    err |= mcp_write_reg(MCP23017_IODIRA,   0xFF); // PORTA: schakelaars = input
+    err |= mcp_write_reg(MCP23017_GPPUA,    0xFF); // PORTA: interne pull-up aan
+    err |= mcp_write_reg(MCP23017_INTCONA,  0x00); // interrupt bij wijziging t.o.v. vorige waarde
+    err |= mcp_write_reg(MCP23017_GPINTENA, 0xFF); // interrupt-on-change aan voor alle PORTA-pinnen
+    err |= mcp_write_reg(MCP23017_IODIRB,   0x00); // PORTB: LED's = output
+    err |= mcp_write_reg(MCP23017_GPIOB,    0xFF); // PORTB: alle LED's uit
+
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "MCP23017 reageert niet (bedieningsprintje aangesloten?) — schakelaars/LED's overgeslagen");
+        i2c_master_bus_rm_device(s_mcp23017);
+        s_mcp23017 = NULL;
+        return false;
+    }
 
     // INTA: active low, push-pull. Lezen van GPIOA wist de interrupt.
     gpio_config_t int_cfg = {
@@ -135,11 +149,13 @@ static void mcp23017_init(void)
     ESP_ERROR_CHECK(gpio_config(&int_cfg));
     ESP_ERROR_CHECK(gpio_install_isr_service(0));
     ESP_ERROR_CHECK(gpio_isr_handler_add(MCP23017_INT_GPIO, mcp23017_isr_handler, NULL));
+    return true;
 }
 
 // Bedrading LED's: VCC -> weerstand -> LED -> PORTB-pin (active low, pin sinkt stroom)
 static void leds_update(void)
 {
+    if (!s_mcp23017_present) return;
     mcp_write_reg(MCP23017_GPIOB, ~relay_get_all_states());
 }
 
@@ -243,6 +259,14 @@ static void check_relay_schedule(void)
     }
 }
 
+/* ── DS1307 RTC ──────────────────────────────────────────────────────── */
+static void ds1307_sync_from_ntp_cb(const struct tm *t)
+{
+    if (ds1307_set_time(t)) {
+        ESP_LOGI(TAG, "DS1307 bijgewerkt met NTP-tijd");
+    }
+}
+
 /* ── WiFi Event Callback ─────────────────────────────────────────────── */
 static void wifi_event_cb(wifi_mgr_event_t event, void* arg)
 {
@@ -277,9 +301,22 @@ void app_main(void)
     ESP_ERROR_CHECK(settings_init());
     ESP_ERROR_CHECK(relay_init());
     status_led_init();
-    mcp23017_init();
+    display_init();
+    s_mcp23017_present = mcp23017_init();
 
-    xTaskCreate(switch_task, "switch_task", 4096, NULL, 5, NULL);
+    if (s_mcp23017_present) {
+        xTaskCreate(switch_task, "switch_task", 4096, NULL, 5, NULL);
+    }
+
+    // DS1307 deelt de I2C-bus met de MCP23017; geeft tijd als fallback zolang er
+    // geen WiFi/NTP is, en wordt bijgewerkt zodra een echte NTP-sync lukt.
+    if (ds1307_init(s_i2c_bus)) {
+        struct tm rtc_time;
+        if (ds1307_get_time(&rtc_time)) {
+            time_sync_set_from_rtc(&rtc_time);
+        }
+        time_sync_set_synced_cb(ds1307_sync_from_ntp_cb);
+    }
 
     ESP_ERROR_CHECK(wifi_manager_init(wifi_event_cb));
     ESP_ERROR_CHECK(wifi_manager_start());

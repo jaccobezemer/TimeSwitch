@@ -8,6 +8,8 @@ idf_component_register(
         "time/time_sync.c"
         "ota/ota_server.c"
         "status_led/status_led.c"
+        "display/display.c"
+        "rtc/ds1307.c"
     INCLUDE_DIRS
         "."
         "relay"
@@ -16,6 +18,8 @@ idf_component_register(
         "time"
         "ota"
         "status_led"
+        "display"
+        "rtc"
     REQUIRES
         cjson
         esp_timer
@@ -28,4 +32,7 @@ idf_component_register(
         app_update
         lwip
         led_strip
+        esp_lcd
+        lvgl
+        esp_lvgl_port
 )

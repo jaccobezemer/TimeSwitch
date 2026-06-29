@@ -3,3 +3,5 @@ dependencies:
     version: ">=5.2.0"
   cjson: "*"
   espressif/led_strip: ">=2.5.0"
+  lvgl/lvgl: "~9.2.0"
+  espressif/esp_lvgl_port: "~2.4.0"
