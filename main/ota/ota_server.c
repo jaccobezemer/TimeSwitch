@@ -2,6 +2,7 @@
 #include "settings.h"
 #include "relay.h"
 #include "time_sync.h"
+#include "status_led.h"
 #include "esp_ota_ops.h"
 #include "esp_app_desc.h"
 #include "esp_http_server.h"
@@ -449,6 +450,8 @@ static esp_err_t update_post_handler(httpd_req_t *req) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "No OTA partition");
         return ESP_FAIL;
     }
+
+    status_led_set(STATUS_OTA);
 
     esp_ota_handle_t handle;
     if (esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &handle) != ESP_OK) {

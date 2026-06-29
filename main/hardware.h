@@ -12,6 +12,9 @@
 #define RELAY_7_GPIO GPIO_NUM_8
 #define RELAY_8_GPIO GPIO_NUM_9
 
+// Status LED (WS2812B RGB, aangestuurd via RMT)
+#define STATUS_LED_GPIO       GPIO_NUM_10
+
 // I2C bus voor PCF8574 schakelaars- en LED-chips
 #define I2C_SDA_GPIO          GPIO_NUM_21
 #define I2C_SCL_GPIO          GPIO_NUM_38

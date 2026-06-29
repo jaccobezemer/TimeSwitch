@@ -14,8 +14,12 @@
 #include "captive_portal.h"
 #include "time_sync.h"
 #include "ota_server.h"
+#include "status_led.h"
 
 static const char* TAG = "main";
+
+static bool s_wifi_connected     = false;
+static bool s_status_normal_set  = false;
 
 /* ── Override State ──────────────────────────────────────────────────── */
 // Logic to temporarily ignore the schedule when a user manually toggles a relay.
@@ -216,16 +220,22 @@ static void wifi_event_cb(wifi_mgr_event_t event, void* arg)
     switch (event) {
     case WIFI_MGR_EVENT_CONNECTED:
         ESP_LOGI(TAG, "WiFi connected");
+        s_wifi_connected = true;
+        status_led_set(STATUS_TIME_NOT_SYNCED);
         time_sync_init();
         ota_server_start();
         break;
     case WIFI_MGR_EVENT_NO_CREDENTIALS:
         ESP_LOGW(TAG, "No credentials - starting captive portal");
+        status_led_set(STATUS_NO_WIFI_CREDS);
         wifi_manager_start_ap();
         captive_portal_start();
         break;
     case WIFI_MGR_EVENT_DISCONNECTED:
         ESP_LOGW(TAG, "WiFi disconnected");
+        s_wifi_connected = false;
+        s_status_normal_set = false;
+        status_led_set(STATUS_WIFI_DISCONNECTED);
         break;
     default:
         break;
@@ -237,6 +247,7 @@ void app_main(void)
 {
     ESP_ERROR_CHECK(settings_init());
     ESP_ERROR_CHECK(relay_init());
+    status_led_init();
     pcf8574_init();
 
     xTaskCreate(switch_task, "switch_task", 4096, NULL, 5, NULL);
@@ -247,6 +258,10 @@ void app_main(void)
     ESP_LOGI(TAG, "Initialization complete. Starting main loop.");
 
     while (true) {
+        if (!s_status_normal_set && s_wifi_connected && time_sync_is_synced()) {
+            status_led_set(STATUS_NORMAL);
+            s_status_normal_set = true;
+        }
         check_relay_schedule();
         vTaskDelay(pdMS_TO_TICKS(5 * 1000));
     }

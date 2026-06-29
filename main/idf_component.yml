@@ -2,3 +2,4 @@ dependencies:
   idf:
     version: ">=5.2.0"
   cjson: "*"
+  espressif/led_strip: ">=2.5.0"

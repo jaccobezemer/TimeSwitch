@@ -7,6 +7,7 @@ idf_component_register(
         "wifi/captive_portal.c"
         "time/time_sync.c"
         "ota/ota_server.c"
+        "status_led/status_led.c"
     INCLUDE_DIRS
         "."
         "relay"
@@ -14,6 +15,7 @@ idf_component_register(
         "wifi"
         "time"
         "ota"
+        "status_led"
     REQUIRES
         cjson
         esp_timer
@@ -25,4 +27,5 @@ idf_component_register(
         esp_http_server
         app_update
         lwip
+        led_strip
 )
