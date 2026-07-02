@@ -1,6 +1,7 @@
 #include "ota_server.h"
 #include "settings.h"
 #include "relay.h"
+#include "display.h"
 #include "time_sync.h"
 #include "status_led.h"
 #include "esp_ota_ops.h"
@@ -33,6 +34,12 @@ static esp_err_t api_names_get_handler(httpd_req_t *req);
 static esp_err_t api_names_post_handler(httpd_req_t *req);
 static esp_err_t update_get_handler(httpd_req_t *req);
 static esp_err_t update_post_handler(httpd_req_t *req);
+static esp_err_t time_get_handler(httpd_req_t *req);
+static esp_err_t api_time_get_handler(httpd_req_t *req);
+static esp_err_t api_time_post_handler(httpd_req_t *req);
+static esp_err_t settings_page_get_handler(httpd_req_t *req);
+static esp_err_t api_settings_get_handler(httpd_req_t *req);
+static esp_err_t api_settings_post_handler(httpd_req_t *req);
 
 #define FAVICON_LINK "<link rel='icon' type='image/svg+xml' href='/favicon.svg'>"
 
@@ -114,7 +121,7 @@ static esp_err_t status_get_handler(httpd_req_t *req) {
     char meta[128]; snprintf(meta, sizeof(meta), "<p class='meta'>Version: %s &bull; Time: %s</p>", app->version, time_str);
     httpd_resp_send_chunk(req, meta, HTTPD_RESP_USE_STRLEN);
 
-    const char LINKS[] = "<p class='links'><a href='/schedule'>&#x1F551; Schedule</a><a href='/names'>&#x1F3F7; Edit Names</a><a href='/update'>&#x2B06; Firmware Update</a></p>";
+    const char LINKS[] = "<p class='links'><a href='/schedule'>&#x1F551; Schedule</a><a href='/names'>&#x1F3F7; Edit Names</a><a href='/time'>&#x1F550; Tijd instellen</a><a href='/settings'>&#x2699; Instellingen</a><a href='/update'>&#x2B06; Firmware Update</a></p>";
     httpd_resp_send_chunk(req, LINKS, HTTPD_RESP_USE_STRLEN);
 
     httpd_resp_send_chunk(req, "<div class='grid'>", HTTPD_RESP_USE_STRLEN);
@@ -372,6 +379,111 @@ static esp_err_t api_names_post_handler(httpd_req_t *req) {
     return ESP_OK;
 }
 
+static esp_err_t time_get_handler(httpd_req_t *req) {
+    httpd_resp_set_type(req, "text/html");
+    static const char PAGE[] =
+        "<!DOCTYPE html><html><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        FAVICON_LINK
+        "<title>Tijd instellen</title>"
+        "<style>"
+        "body{font-family:sans-serif;background:#1a1a2e;color:#ccc;padding:16px}"
+        "h1{color:#00aa44}"
+        ".box{background:#222233;border-radius:8px;padding:16px;max-width:380px}"
+        "label{display:block;color:#888;font-size:13px;margin-bottom:4px}"
+        "input{width:100%;background:#111;color:#fff;border:1px solid #333;border-radius:6px;"
+        "padding:10px;font-size:16px;box-sizing:border-box;margin-bottom:12px}"
+        "button{padding:14px 24px;background:#00aa44;color:#fff;border:none;border-radius:8px;"
+        "font-size:16px;cursor:pointer;width:100%}"
+        "#msg{text-align:center;margin-top:12px;min-height:20px}"
+        ".ok{color:#00aa44}.err{color:#c22}"
+        ".back{color:#00aa44;text-decoration:none;margin-bottom:16px;display:inline-block}"
+        "</style></head><body>"
+        "<a class='back' href='/'>&larr; Terug</a>"
+        "<h1>Tijd instellen</h1>"
+        "<div class='box'>"
+        "<form id='f'>"
+        "<label>Datum &amp; tijd</label>"
+        "<input type='datetime-local' id='dt' step='1' required>"
+        "<button type='submit'>Opslaan</button>"
+        "</form><p id='msg'></p></div>"
+        "<script>"
+        "const f=document.getElementById('f'),dt=document.getElementById('dt'),msg=document.getElementById('msg');"
+        "function pad(n){return n.toString().padStart(2,'0');}"
+        "fetch('/api/time').then(r=>r.json()).then(d=>{"
+        "  if(d.year<2024){const n=new Date();"
+        "    dt.value=`${n.getFullYear()}-${pad(n.getMonth()+1)}-${pad(n.getDate())}T${pad(n.getHours())}:${pad(n.getMinutes())}:${pad(n.getSeconds())}`;"
+        "  }else{"
+        "    dt.value=`${d.year}-${pad(d.month)}-${pad(d.day)}T${pad(d.hour)}:${pad(d.minute)}:${pad(d.second)}`;"
+        "  }"
+        "});"
+        "f.onsubmit=e=>{"
+        "  e.preventDefault();"
+        "  const [datePart,timePart]=dt.value.split('T');"
+        "  const [y,mo,d]=datePart.split('-').map(Number);"
+        "  const tp=timePart.split(':').map(Number);"
+        "  const body={year:y,month:mo,day:d,hour:tp[0],minute:tp[1],second:tp[2]||0};"
+        "  fetch('/api/time',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})"
+        "    .then(r=>{msg.className=r.ok?'ok':'err';return r.text();})"
+        "    .then(t=>{msg.textContent=t;})"
+        "    .catch(()=>{msg.className='err';msg.textContent='Request mislukt';});"
+        "};"
+        "</script></body></html>";
+    return httpd_resp_send(req, PAGE, HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t api_time_get_handler(httpd_req_t *req) {
+    struct tm t;
+    time_sync_get_localtime(&t); // ook tonen als de tijd nog niet geldig is (RTC-fallback)
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddNumberToObject(root, "year",   t.tm_year + 1900);
+    cJSON_AddNumberToObject(root, "month",  t.tm_mon + 1);
+    cJSON_AddNumberToObject(root, "day",    t.tm_mday);
+    cJSON_AddNumberToObject(root, "hour",   t.tm_hour);
+    cJSON_AddNumberToObject(root, "minute", t.tm_min);
+    cJSON_AddNumberToObject(root, "second", t.tm_sec);
+    char *json_str = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+    free(json_str);
+    return ESP_OK;
+}
+
+static esp_err_t api_time_post_handler(httpd_req_t *req) {
+    char buf[256];
+    int len = httpd_req_recv(req, buf, sizeof(buf) - 1);
+    if (len <= 0) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "No data"); return ESP_FAIL; }
+    buf[len] = '\0';
+
+    cJSON *root    = cJSON_Parse(buf);
+    cJSON *year_j   = root ? cJSON_GetObjectItem(root, "year")   : NULL;
+    cJSON *month_j  = root ? cJSON_GetObjectItem(root, "month")  : NULL;
+    cJSON *day_j    = root ? cJSON_GetObjectItem(root, "day")    : NULL;
+    cJSON *hour_j   = root ? cJSON_GetObjectItem(root, "hour")   : NULL;
+    cJSON *minute_j = root ? cJSON_GetObjectItem(root, "minute") : NULL;
+    cJSON *second_j = root ? cJSON_GetObjectItem(root, "second") : NULL;
+
+    if (!cJSON_IsNumber(year_j) || !cJSON_IsNumber(month_j) || !cJSON_IsNumber(day_j) ||
+        !cJSON_IsNumber(hour_j) || !cJSON_IsNumber(minute_j)) {
+        cJSON_Delete(root);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Ongeldige tijd");
+        return ESP_FAIL;
+    }
+
+    struct tm t = {0};
+    t.tm_year = year_j->valueint - 1900;
+    t.tm_mon  = month_j->valueint - 1;
+    t.tm_mday = day_j->valueint;
+    t.tm_hour = hour_j->valueint;
+    t.tm_min  = minute_j->valueint;
+    t.tm_sec  = cJSON_IsNumber(second_j) ? second_j->valueint : 0;
+    cJSON_Delete(root);
+
+    time_sync_set_manual(&t);
+    httpd_resp_sendstr(req, "Tijd opgeslagen!");
+    return ESP_OK;
+}
 
 static const char UPLOAD_PAGE_PRE[] =
     "<!DOCTYPE html><html><head><meta charset='utf-8'>"
@@ -559,10 +671,153 @@ static esp_err_t api_relay_post_handler(httpd_req_t *req) {
     return ESP_OK;
 }
 
+static esp_err_t settings_page_get_handler(httpd_req_t *req) {
+    httpd_resp_set_type(req, "text/html");
+    static const char PAGE[] =
+        "<!DOCTYPE html><html><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        FAVICON_LINK
+        "<title>Instellingen</title>"
+        "<style>"
+        "body{font-family:sans-serif;background:#1a1a2e;color:#ccc;padding:16px}"
+        "h1{color:#00aa44}"
+        ".box{background:#222233;border-radius:8px;padding:16px;max-width:420px;margin-bottom:16px}"
+        "h2{color:#aaa;font-size:14px;margin:0 0 12px;text-transform:uppercase;letter-spacing:.05em}"
+        "label{display:flex;align-items:flex-start;gap:10px;cursor:pointer;margin-bottom:14px;line-height:1.4}"
+        "input[type=radio]{margin-top:3px;accent-color:#00aa44}"
+        ".desc{color:#888;font-size:12px;margin-top:2px}"
+        "button{padding:14px 24px;background:#00aa44;color:#fff;border:none;border-radius:8px;"
+        "font-size:16px;cursor:pointer;width:100%;margin-top:4px}"
+        ".note{color:#888;font-size:12px;margin-top:10px}"
+        "#msg,#msg2{text-align:center;margin-top:12px;min-height:20px}"
+        ".ok{color:#00aa44}.err{color:#c22}"
+        ".back{color:#00aa44;text-decoration:none;margin-bottom:16px;display:inline-block}"
+        ".sl-row{display:flex;align-items:center;gap:12px;margin-bottom:14px}"
+        "input[type=range]{flex:1;accent-color:#00aa44}"
+        ".sl-val{min-width:40px;text-align:right;font-size:16px;color:#fff}"
+        "</style></head><body>"
+        "<a class='back' href='/'>&larr; Terug</a>"
+        "<h1>Instellingen</h1>"
+
+        "<div class='box'>"
+        "<h2>Schermhelderheid</h2>"
+        "<div class='sl-row'>"
+        "<input type='range' id='bl' min='0' max='100' value='50' oninput='blVal.textContent=this.value+\"%\"'>"
+        "<span class='sl-val' id='blVal'>50%</span>"
+        "</div>"
+        "<button onclick='saveBacklight()'>Opslaan</button>"
+        "<p id='msg2'></p>"
+        "</div>"
+
+        "<div class='box'>"
+        "<h2>WiFi-modus</h2>"
+        "<form id='f'>"
+        "<label><input type='radio' name='wm' value='1' id='wm1'>"
+        "<div><div>WiFi altijd inschakelen</div>"
+        "<div class='desc'>Verbindt automatisch met het WiFi-netwerk bij opstarten.</div></div></label>"
+        "<label><input type='radio' name='wm' value='0' id='wm0'>"
+        "<div><div>Standalone &mdash; AP alleen via knop</div>"
+        "<div class='desc'>Geen WiFi bij opstarten. Houd de knop ingedrukt om het configuratie-AP tijdelijk te activeren.</div></div></label>"
+        "<button type='submit'>Opslaan</button>"
+        "</form>"
+        "<p class='note'>&#9432; Instelling wordt actief na herstart.</p>"
+        "<p id='msg'></p>"
+        "</div>"
+
+        "<script>"
+        "const msg=document.getElementById('msg'),msg2=document.getElementById('msg2');"
+        "const bl=document.getElementById('bl'),blVal=document.getElementById('blVal');"
+        "fetch('/api/settings').then(r=>r.json()).then(d=>{"
+        "  document.getElementById('wm'+d.wifi_mode).checked=true;"
+        "  bl.value=d.backlight_pct;blVal.textContent=d.backlight_pct+'%';"
+        "});"
+        "function saveBacklight(){"
+        "  fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},"
+        "    body:JSON.stringify({backlight_pct:parseInt(bl.value)})})"
+        "    .then(r=>{msg2.className=r.ok?'ok':'err';return r.text();})"
+        "    .then(t=>{msg2.textContent=t;})"
+        "    .catch(()=>{msg2.className='err';msg2.textContent='Request mislukt';});"
+        "}"
+        "document.getElementById('f').onsubmit=e=>{"
+        "  e.preventDefault();"
+        "  const wm=parseInt(document.querySelector('input[name=wm]:checked').value);"
+        "  fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},"
+        "    body:JSON.stringify({wifi_mode:wm})})"
+        "    .then(r=>{msg.className=r.ok?'ok':'err';return r.text();})"
+        "    .then(t=>{msg.textContent=t;})"
+        "    .catch(()=>{msg.className='err';msg.textContent='Request mislukt';});"
+        "};"
+        "</script></body></html>";
+    return httpd_resp_send(req, PAGE, HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t api_settings_get_handler(httpd_req_t *req) {
+    const settings_t *s = settings_get();
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddNumberToObject(root, "wifi_mode",     s->wifi_mode);
+    cJSON_AddNumberToObject(root, "backlight_pct", s->backlight_pct);
+    char *json_str = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+    free(json_str);
+    return ESP_OK;
+}
+
+static esp_err_t api_settings_post_handler(httpd_req_t *req) {
+    char buf[64];
+    int len = httpd_req_recv(req, buf, sizeof(buf) - 1);
+    if (len <= 0) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "No data"); return ESP_FAIL; }
+    buf[len] = '\0';
+
+    cJSON *root  = cJSON_Parse(buf);
+    if (!root) { httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Ongeldig JSON"); return ESP_FAIL; }
+
+    cJSON *wm_j  = cJSON_GetObjectItem(root, "wifi_mode");
+    cJSON *bl_j  = cJSON_GetObjectItem(root, "backlight_pct");
+
+    if (cJSON_IsNumber(bl_j)) {
+        uint8_t pct = (uint8_t)bl_j->valueint;
+        cJSON_Delete(root);
+        settings_set_backlight_pct(pct);
+        display_set_backlight(pct);
+        httpd_resp_sendstr(req, "Helderheid opgeslagen.");
+        return ESP_OK;
+    }
+
+    if (cJSON_IsNumber(wm_j)) {
+        uint8_t mode = (uint8_t)wm_j->valueint;
+        cJSON_Delete(root);
+        settings_set_wifi_mode(mode);
+        httpd_resp_sendstr(req, "Opgeslagen! Herstart het apparaat om de wijziging toe te passen.");
+        return ESP_OK;
+    }
+
+    cJSON_Delete(root);
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Ongeldig verzoek");
+    return ESP_FAIL;
+}
+
+static esp_err_t captive_redirect_uri_handler(httpd_req_t *req)
+{
+    httpd_resp_set_status(req, "302 Found");
+    httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
+    httpd_resp_send(req, NULL, 0);
+    return ESP_OK;
+}
+
+static esp_err_t captive_redirect_handler(httpd_req_t *req, httpd_err_code_t err)
+{
+    httpd_resp_set_status(req, "302 Found");
+    httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
+    httpd_resp_send(req, NULL, 0);
+    return ESP_OK;
+}
+
 esp_err_t ota_server_start(void) {
     if (s_server) return ESP_OK;
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.stack_size = 1024 * 10; config.stack_size = 8192; config.max_uri_handlers = 15;
+    config.stack_size = 8192; config.max_uri_handlers = 25; config.max_open_sockets = 13;
     if (httpd_start(&s_server, &config) != ESP_OK) return ESP_FAIL;
 
     httpd_uri_t uris[] = {
@@ -578,9 +833,29 @@ esp_err_t ota_server_start(void) {
         {.uri = "/names", .method = HTTP_GET, .handler = names_get_handler},
         {.uri = "/api/names", .method = HTTP_GET, .handler = api_names_get_handler},
         {.uri = "/api/names", .method = HTTP_POST, .handler = api_names_post_handler},
+        {.uri = "/time", .method = HTTP_GET, .handler = time_get_handler},
+        {.uri = "/api/time", .method = HTTP_GET, .handler = api_time_get_handler},
+        {.uri = "/api/time", .method = HTTP_POST, .handler = api_time_post_handler},
+        {.uri = "/settings", .method = HTTP_GET, .handler = settings_page_get_handler},
+        {.uri = "/api/settings", .method = HTTP_GET, .handler = api_settings_get_handler},
+        {.uri = "/api/settings", .method = HTTP_POST, .handler = api_settings_post_handler},
         {.uri = "/ws", .method = HTTP_GET, .handler = ws_handler, .is_websocket = true, .handle_ws_control_frames = true}
     };
     for (int i = 0; i < sizeof(uris)/sizeof(uris[0]); i++) httpd_register_uri_handler(s_server, &uris[i]);
+
+    // Captive portal detectie-URLs voor Apple, Android en Windows
+    const char *captive_uris[] = {
+        "/hotspot-detect.html",   // Apple iOS/macOS
+        "/generate_204",          // Android
+        "/connecttest.txt",       // Windows
+        "/ncsi.txt",              // Windows (oud)
+        "/success.html",          // Apple alternatief
+    };
+    for (int i = 0; i < sizeof(captive_uris)/sizeof(captive_uris[0]); i++) {
+        httpd_uri_t u = { .uri = captive_uris[i], .method = HTTP_GET, .handler = captive_redirect_uri_handler };
+        httpd_register_uri_handler(s_server, &u);
+    }
+    httpd_register_err_handler(s_server, HTTPD_404_NOT_FOUND, captive_redirect_handler);
     ESP_LOGI(TAG, "Web server started");
     return ESP_OK;
 }

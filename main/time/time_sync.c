@@ -52,7 +52,7 @@ bool time_sync_get_localtime(struct tm *out_tm)
     return s_synced;
 }
 
-void time_sync_set_from_rtc(const struct tm *t)
+static void apply_time(const struct tm *t, const char *source)
 {
     apply_timezone();
 
@@ -63,9 +63,21 @@ void time_sync_set_from_rtc(const struct tm *t)
     settimeofday(&tv, NULL);
 
     s_synced = true;
-    ESP_LOGI(TAG, "Tijd ingesteld vanuit DS1307 RTC-fallback: %04d-%02d-%02d %02d:%02d:%02d",
+    ESP_LOGI(TAG, "Tijd ingesteld (%s): %04d-%02d-%02d %02d:%02d:%02d", source,
              t->tm_year + 1900, t->tm_mon + 1, t->tm_mday,
              t->tm_hour, t->tm_min, t->tm_sec);
+}
+
+void time_sync_set_from_rtc(const struct tm *t)
+{
+    // Geen synced_cb hier: dit IS de RTC-waarde, terugschrijven is niet nodig.
+    apply_time(t, "DS1307 RTC-fallback");
+}
+
+void time_sync_set_manual(const struct tm *t)
+{
+    apply_time(t, "handmatig via webinterface");
+    if (s_synced_cb) s_synced_cb(t);
 }
 
 void time_sync_set_synced_cb(time_sync_synced_cb_t cb)

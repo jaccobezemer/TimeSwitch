@@ -15,4 +15,9 @@ bool      time_sync_get_localtime(struct tm *out_tm);
 // wanneer er geen WiFi/NTP beschikbaar is. Markeert de tijd als "synced" zodat het
 // schema kan draaien, maar dit is geen vervanging voor een echte NTP-sync.
 void      time_sync_set_from_rtc(const struct tm *t);
+
+// Stelt de systeemtijd handmatig in (via de webinterface). Triggert de
+// synced-callback zodat bv. de DS1307 met deze waarde wordt bijgewerkt.
+void      time_sync_set_manual(const struct tm *t);
+
 void      time_sync_set_synced_cb(time_sync_synced_cb_t cb);

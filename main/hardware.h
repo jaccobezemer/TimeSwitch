@@ -15,17 +15,23 @@
 // Status LED (WS2812B RGB, aangestuurd via RMT)
 #define STATUS_LED_GPIO       GPIO_NUM_10
 
-// 1.3" TFT display (GMT130-V1.0, ST7789, 240x240, SPI: GND/VCC/SCK/SDA/RES/DC/BLK)
-// Geen apart CS-pin — op de module vast naar GND, dus altijd geselecteerd.
+// 1.77" TFT display (ST7735, 128x160, SPI: GND/VCC/SCK/SDA/RES/RS(DC)/CS/BLK)
+// BLK via GPIO18 met LEDC PWM voor helderheidsregeling
 #define DISPLAY_SCLK_GPIO     GPIO_NUM_12
 #define DISPLAY_MOSI_GPIO     GPIO_NUM_13
 #define DISPLAY_DC_GPIO       GPIO_NUM_15
 #define DISPLAY_RST_GPIO      GPIO_NUM_16
+#define DISPLAY_CS_GPIO       GPIO_NUM_14
 #define DISPLAY_BLK_GPIO      GPIO_NUM_18
-#define DISPLAY_H_RES         240
-#define DISPLAY_V_RES         240
+#define DISPLAY_H_RES         128
+#define DISPLAY_V_RES         160
 
-// I2C bus voor PCF8574 schakelaars- en LED-chips
+// Actionbutton: hergebruikt de BOOT-knop van de T7-S3 (GPIO0). Bladeren door
+// display-pagina's (short press), AP+webserver activeren (long press).
+// Actief laag — GPIO0 heeft al een externe pull-up t.b.v. de boot-strapping.
+#define ACTION_BUTTON_GPIO    GPIO_NUM_0
+
+// I2C bus voor MCP23017: schakelaars en LEDs
 #define I2C_SDA_GPIO          GPIO_NUM_21
 #define I2C_SCL_GPIO          GPIO_NUM_38
 

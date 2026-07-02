@@ -20,6 +20,8 @@ typedef struct {
 typedef struct {
     char             wifi_ssid[33];
     char             wifi_password[65];
+    uint8_t          wifi_mode;                  // 0 = standalone, 1 = altijd WiFi verbinden
+    uint8_t          backlight_pct;              // 0–100%
     relay_schedule_t schedules[NUM_RELAYS];
     char             relay_names[NUM_RELAYS][RELAY_NAME_MAX_LEN];
     uint8_t          relay_type[NUM_RELAYS];     // RELAY_TYPE_NORMAL of RELAY_TYPE_IMPULSE
@@ -32,4 +34,6 @@ esp_err_t           settings_set_wifi(const char *ssid, const char *password);
 esp_err_t           settings_set_schedule_for_relay(uint8_t relay_index, const relay_schedule_t *schedule);
 esp_err_t           settings_set_relay_name(uint8_t relay_index, const char* name);
 esp_err_t           settings_set_relay_config(uint8_t relay_index, uint8_t type, uint16_t pulse_ms);
+esp_err_t           settings_set_wifi_mode(uint8_t mode);
+esp_err_t           settings_set_backlight_pct(uint8_t pct);
 esp_err_t           settings_reset(void);

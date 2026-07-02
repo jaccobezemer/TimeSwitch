@@ -5,7 +5,7 @@
 #include <led_strip.h>
 
 static led_strip_handle_t        s_strip;
-static volatile status_led_state_t s_state = STATUS_WIFI_DISCONNECTED;
+static volatile status_led_state_t s_state = STATUS_RTC_INVALID;
 
 static void status_led_task(void *arg)
 {
@@ -22,6 +22,11 @@ static void status_led_task(void *arg)
             g = 20;
             break;
 
+        case STATUS_RTC_INVALID:
+            // Knipperend rood: 500ms aan / 500ms uit
+            if ((tick % 50) < 25) r = 20;
+            break;
+
         case STATUS_NO_WIFI_CREDS:
             // Knipperend blauw: 500ms aan / 500ms uit
             if ((tick % 50) < 25) b = 20;
@@ -35,10 +40,6 @@ static void status_led_task(void *arg)
             b = bright;
             break;
         }
-
-        case STATUS_TIME_NOT_SYNCED:
-            r = 10; b = 15;
-            break;
 
         case STATUS_OTA:
             // Knipperend oranje: 250ms aan / 250ms uit

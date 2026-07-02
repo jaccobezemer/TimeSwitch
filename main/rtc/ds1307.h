@@ -10,6 +10,15 @@
 bool ds1307_init(i2c_master_bus_handle_t bus);
 bool ds1307_is_present(void);
 
+// True als de CH-bit (clock halt) gezet was bij init — wijst op verlies van
+// zowel VCC als backup-batterij (lege/ontbrekende batterij).
+bool ds1307_was_halted(void);
+
+// Plausibiliteitscheck op een gelezen tm-struct (jaar/maand/dag/tijd binnen
+// redelijke grenzen). Vangt een lege batterij of nooit-ingestelde chip op,
+// die vaak een onzinnig jaar (bv. 2000) opleveren.
+bool ds1307_time_is_plausible(const struct tm *t);
+
 bool ds1307_get_time(struct tm *out_tm);
 bool ds1307_set_time(const struct tm *t);
 

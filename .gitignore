@@ -1,6 +1,7 @@
 /.claude
 /.devcontainer
 /.vscode
+.codegraph/
 
 # ESP-IDF build output
 build/

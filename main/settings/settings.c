@@ -27,6 +27,8 @@ static void load_defaults(void)
 {
     strlcpy(s_settings.wifi_ssid,     CONFIG_TIMESWITCH_WIFI_SSID,     sizeof(s_settings.wifi_ssid));
     strlcpy(s_settings.wifi_password, CONFIG_TIMESWITCH_WIFI_PASSWORD, sizeof(s_settings.wifi_password));
+    s_settings.wifi_mode     = 1;  // default: altijd WiFi proberen (backward compatible)
+    s_settings.backlight_pct = 50; // default: 50% helderheid
 
     for (int r = 0; r < NUM_RELAYS; r++) {
         snprintf(s_settings.relay_names[r], RELAY_NAME_MAX_LEN, "Relay %d", r + 1);
@@ -71,6 +73,9 @@ static void load_from_nvs(void)
     len = sizeof(s_settings.relay_pulse_ms);
     if (nvs_get_blob(h, "relay_pulse", s_settings.relay_pulse_ms, &len) != ESP_OK)
         ESP_LOGI(TAG, "Geen pulse_ms in NVS, gebruik defaults.");
+
+    nvs_get_u8(h, "wifi_mode",  &s_settings.wifi_mode);
+    nvs_get_u8(h, "bl_pct",    &s_settings.backlight_pct);
 
     nvs_close(h);
 }
@@ -185,6 +190,47 @@ esp_err_t settings_set_relay_config(uint8_t relay_index, uint8_t type, uint16_t 
 
     xSemaphoreGive(s_mutex);
     ESP_LOGI(TAG, "Relay %d config: type=%d pulse=%dms", relay_index + 1, type, pulse_ms);
+    return ret;
+}
+
+esp_err_t settings_set_wifi_mode(uint8_t mode)
+{
+    if (!s_initialized) return ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+
+    s_settings.wifi_mode = mode;
+
+    nvs_handle_t h;
+    esp_err_t ret = nvs_open(NVS_NS, NVS_READWRITE, &h);
+    if (ret == ESP_OK) {
+        nvs_set_u8(h, "wifi_mode", mode);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+
+    xSemaphoreGive(s_mutex);
+    ESP_LOGI(TAG, "WiFi-modus opgeslagen: %d (%s)", mode, mode ? "altijd WiFi" : "standalone");
+    return ret;
+}
+
+esp_err_t settings_set_backlight_pct(uint8_t pct)
+{
+    if (!s_initialized) return ESP_ERR_INVALID_STATE;
+    if (pct > 100) pct = 100;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+
+    s_settings.backlight_pct = pct;
+
+    nvs_handle_t h;
+    esp_err_t ret = nvs_open(NVS_NS, NVS_READWRITE, &h);
+    if (ret == ESP_OK) {
+        nvs_set_u8(h, "bl_pct", pct);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+
+    xSemaphoreGive(s_mutex);
+    ESP_LOGI(TAG, "Backlight opgeslagen: %d%%", pct);
     return ret;
 }
 

@@ -5,6 +5,7 @@ idf_component_register(
         "settings/settings.c"
         "wifi/wifi_manager.c"
         "wifi/captive_portal.c"
+        "wifi/dns_hijack.c"
         "time/time_sync.c"
         "ota/ota_server.c"
         "status_led/status_led.c"
@@ -35,4 +36,5 @@ idf_component_register(
         esp_lcd
         lvgl
         esp_lvgl_port
+        button
 )

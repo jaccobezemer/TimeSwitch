@@ -18,11 +18,27 @@
 #include "status_led.h"
 #include "display.h"
 #include "ds1307.h"
+#include "button_gpio.h"
+#include "iot_button.h"
 
 static const char* TAG = "main";
 
-static bool s_wifi_connected     = false;
-static bool s_status_normal_set  = false;
+static bool s_wifi_connected = false;
+static bool s_wifi_no_creds  = false;
+static bool s_wifi_skipped   = false; // true als WiFi bewust niet gestart (standalone modus)
+
+static void update_status_led(void)
+{
+    if (!time_sync_is_synced()) {
+        status_led_set(STATUS_RTC_INVALID);
+    } else if (s_wifi_no_creds) {
+        status_led_set(STATUS_NO_WIFI_CREDS);
+    } else if (!s_wifi_skipped && !s_wifi_connected) {
+        status_led_set(STATUS_WIFI_DISCONNECTED);
+    } else {
+        status_led_set(STATUS_NORMAL);
+    }
+}
 
 /* ── Override State ──────────────────────────────────────────────────── */
 // Logic to temporarily ignore the schedule when a user manually toggles a relay.
@@ -52,6 +68,7 @@ void relay_override_set(uint8_t relay_index, bool on)
     relay_set_state(relay_index, on);
     leds_update();
     ws_broadcast_all_relay_states();
+    display_update_relay_states();
     ESP_LOGI(TAG, "Override active for relay %d: state %s", relay_index + 1, on ? "ON" : "OFF");
 }
 
@@ -257,14 +274,43 @@ static void check_relay_schedule(void)
         leds_update();
         ws_broadcast_all_relay_states();
     }
+    display_update_relay_states();
 }
 
 /* ── DS1307 RTC ──────────────────────────────────────────────────────── */
-static void ds1307_sync_from_ntp_cb(const struct tm *t)
+// Wordt aangeroepen bij elke geldige tijd-update (NTP-sync of handmatige
+// invoer via de webinterface) — schrijft die tijd terug naar de DS1307.
+static void on_time_synced_cb(const struct tm *t)
 {
     if (ds1307_set_time(t)) {
-        ESP_LOGI(TAG, "DS1307 bijgewerkt met NTP-tijd");
+        ESP_LOGI(TAG, "DS1307 bijgewerkt");
     }
+    update_status_led();
+}
+
+// Start AP + captive portal + volledige webinterface. Gebruikt bij ontbrekende
+// Volledige web UI via AP — aangeroepen via long press actionbutton.
+// Captive portal wordt hier NIET gestart (poort 80 conflict); alleen ota_server.
+static bool s_ap_active = false;
+
+static void activate_ap_mode(void)
+{
+    s_wifi_no_creds = true;
+    s_ap_active     = true;
+    wifi_manager_start_ap();
+    ota_server_start();
+    update_status_led();
+    display_show_qr_ap();
+}
+
+static void deactivate_ap_mode(void)
+{
+    s_ap_active     = false;
+    s_wifi_no_creds = false;
+    wifi_manager_stop_ap();
+    display_hide_qr_ap();
+    update_status_led();
+    ESP_LOGI(TAG, "AP modus gestopt");
 }
 
 /* ── WiFi Event Callback ─────────────────────────────────────────────── */
@@ -274,25 +320,68 @@ static void wifi_event_cb(wifi_mgr_event_t event, void* arg)
     case WIFI_MGR_EVENT_CONNECTED:
         ESP_LOGI(TAG, "WiFi connected");
         s_wifi_connected = true;
-        status_led_set(STATUS_TIME_NOT_SYNCED);
+        s_wifi_no_creds  = false;
         time_sync_init();
         ota_server_start();
+        update_status_led();
         break;
     case WIFI_MGR_EVENT_NO_CREDENTIALS:
-        ESP_LOGW(TAG, "No credentials - starting captive portal");
-        status_led_set(STATUS_NO_WIFI_CREDS);
-        wifi_manager_start_ap();
-        captive_portal_start();
+        // Alleen relevant als WiFi-modus = altijd verbinden (mode 1).
+        // In standalone modus (mode 0) wordt wifi_manager_start() niet aangeroepen,
+        // dus dit event treedt in de praktijk nooit op.
+        if (settings_get()->wifi_mode == 1) {
+            ESP_LOGW(TAG, "No credentials - captive portal starten voor WiFi-setup");
+            s_wifi_no_creds = true;
+            wifi_manager_start_ap();
+            captive_portal_start();
+            update_status_led();
+        }
         break;
     case WIFI_MGR_EVENT_DISCONNECTED:
         ESP_LOGW(TAG, "WiFi disconnected");
         s_wifi_connected = false;
-        s_status_normal_set = false;
-        status_led_set(STATUS_WIFI_DISCONNECTED);
+        update_status_led();
         break;
     default:
         break;
     }
+}
+
+/* ── Actionbutton (BOOT-knop) ───────────────────────────────────────────── */
+static void button_single_click_cb(void *arg, void *data)
+{
+    display_next_page();
+}
+
+static void button_long_press_cb(void *arg, void *data)
+{
+    if (s_ap_active) {
+        ESP_LOGI(TAG, "Long press — AP modus uitschakelen");
+        deactivate_ap_mode();
+    } else {
+        ESP_LOGI(TAG, "Long press — AP + webserver handmatig geactiveerd");
+        activate_ap_mode();
+    }
+}
+
+static void action_button_init(void)
+{
+    button_config_t btn_cfg = {0};
+    button_gpio_config_t gpio_cfg = {
+        .gpio_num     = ACTION_BUTTON_GPIO,
+        .active_level = 0,
+    };
+
+    button_handle_t btn;
+    if (iot_button_new_gpio_device(&btn_cfg, &gpio_cfg, &btn) != ESP_OK) {
+        ESP_LOGW(TAG, "Actionbutton init mislukt");
+        return;
+    }
+
+    iot_button_register_cb(btn, BUTTON_SINGLE_CLICK, NULL, button_single_click_cb, NULL);
+
+    button_event_args_t long_press_args = { .long_press.press_time = 2000 };
+    iot_button_register_cb(btn, BUTTON_LONG_PRESS_START, &long_press_args, button_long_press_cb, NULL);
 }
 
 /* ── Entry Point ─────────────────────────────────────────────────────── */
@@ -302,6 +391,9 @@ void app_main(void)
     ESP_ERROR_CHECK(relay_init());
     status_led_init();
     display_init();
+    display_set_backlight(settings_get()->backlight_pct);
+    display_show_home();
+    action_button_init();
     s_mcp23017_present = mcp23017_init();
 
     if (s_mcp23017_present) {
@@ -309,25 +401,37 @@ void app_main(void)
     }
 
     // DS1307 deelt de I2C-bus met de MCP23017; geeft tijd als fallback zolang er
-    // geen WiFi/NTP is, en wordt bijgewerkt zodra een echte NTP-sync lukt.
+    // geen WiFi/NTP is. Wordt bijgewerkt zodra NTP of een handmatige invoer lukt.
     if (ds1307_init(s_i2c_bus)) {
         struct tm rtc_time;
-        if (ds1307_get_time(&rtc_time)) {
+        bool valid = !ds1307_was_halted()
+                  && ds1307_get_time(&rtc_time)
+                  && ds1307_time_is_plausible(&rtc_time);
+        if (valid) {
             time_sync_set_from_rtc(&rtc_time);
+        } else {
+            ESP_LOGW(TAG, "DS1307 tijd onbetrouwbaar of nooit ingesteld — wacht op handmatige invoer of NTP");
         }
-        time_sync_set_synced_cb(ds1307_sync_from_ntp_cb);
+        time_sync_set_synced_cb(on_time_synced_cb);
+    } else {
+        ESP_LOGW(TAG, "DS1307 niet gevonden — wacht op handmatige invoer of NTP");
     }
+    update_status_led();
 
+    // wifi_manager_init altijd aanroepen — nodig zodat wifi_manager_start_ap()
+    // later via de actionbutton (long press) gebruikt kan worden, ook in standalone modus.
     ESP_ERROR_CHECK(wifi_manager_init(wifi_event_cb));
-    ESP_ERROR_CHECK(wifi_manager_start());
+    if (settings_get()->wifi_mode == 1) {
+        ESP_ERROR_CHECK(wifi_manager_start());
+    } else {
+        ESP_LOGI(TAG, "WiFi-modus: standalone — geen automatische verbinding");
+        s_wifi_skipped = true;
+        update_status_led();
+    }
 
     ESP_LOGI(TAG, "Initialization complete. Starting main loop.");
 
     while (true) {
-        if (!s_status_normal_set && s_wifi_connected && time_sync_is_synced()) {
-            status_led_set(STATUS_NORMAL);
-            s_status_normal_set = true;
-        }
         check_relay_schedule();
         vTaskDelay(pdMS_TO_TICKS(5 * 1000));
     }
