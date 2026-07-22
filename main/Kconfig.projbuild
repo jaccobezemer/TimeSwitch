@@ -5,21 +5,42 @@ config TIMESWITCH_HOSTNAME
     default "timeswitch"
 
 config TIMESWITCH_WIFI_SSID
-    string "Default WiFi SSID (leeg = captive portal)"
+    string "Default WiFi SSID (empty = captive portal)"
     default ""
 
 config TIMESWITCH_WIFI_PASSWORD
-    string "Default WiFi wachtwoord"
+    string "Default WiFi password"
     default ""
 
+choice TIMESWITCH_WIFI_MODE
+    prompt "Default WiFi mode"
+    default TIMESWITCH_WIFI_MODE_STANDALONE
+    help
+        Sets the default WiFi behaviour after a factory reset.
+        Can be changed later via the web interface.
+
+    config TIMESWITCH_WIFI_MODE_STANDALONE
+        bool "Standalone (no WiFi)"
+
+    config TIMESWITCH_WIFI_MODE_ALWAYS
+        bool "Always connect"
+endchoice
+
+config TIMESWITCH_BACKLIGHT_PCT
+    int "Default display backlight percentage"
+    range 0 100
+    default 50
+    help
+        Initial backlight brightness (0–100 %). Can be changed via the web interface.
+
 config TIMESWITCH_NTP_SERVER
-    string "NTP server adres"
+    string "NTP server address"
     default "pool.ntp.org"
 
 config TIMESWITCH_TIMEZONE
-    string "Tijdzone POSIX string"
+    string "Timezone POSIX string"
     default "CET-1CEST,M3.5.0,M10.5.0/3"
     help
-        Midden-Europese tijd met zomertijd.
+        Central European time with daylight saving.
 
 endmenu

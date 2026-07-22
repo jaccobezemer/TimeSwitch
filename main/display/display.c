@@ -19,13 +19,17 @@
 static const char *TAG    = "display";
 static lv_disp_t  *s_disp = NULL;
 
-/* ── Layout constants ─────────────────────────────────────────────────────── */
-#define TL_X       55    // timeline start x (pixels)
-#define TL_W      103    // timeline width for 24h
-#define TL_ROW_Y   16    // y of first relay row
-#define TL_ROW_H   14    // height per relay row
-#define TL_BAR_Y    2    // y-offset of bar within row
-#define TL_BAR_H   10    // height of timeline bar
+/* ── Layout constants (afgeleid van logische dimensies) ────────────────────── */
+#define BAR_H     (DISPLAY_LG_H / 8)
+#define TL_ROW_Y   BAR_H
+#define TL_ROW_H  ((DISPLAY_LG_H - BAR_H - DISPLAY_CORNER_R) / NUM_RELAYS)
+#define TL_BAR_H  (TL_ROW_H * 7 / 10)
+#define TL_BAR_Y  ((TL_ROW_H - TL_BAR_H) / 2)
+#define DOT_SIZE  (TL_ROW_H * 3 / 5)
+#define NAME_X    (2 + DOT_SIZE + 3)
+#define NAME_W    (DISPLAY_LG_W / 3 - NAME_X)
+#define TL_X      (NAME_X + NAME_W + 2)
+#define TL_W      (DISPLAY_LG_W - TL_X - 2)
 
 /* ── Colors ───────────────────────────────────────────────────────────────── */
 #define COL_BG          lv_color_make( 10,  10,  30)
@@ -93,7 +97,7 @@ static void time_timer_cb(void *arg)
 
     int now_x = min_to_x(t.tm_hour * 60 + t.tm_min);
 
-    lvgl_port_lock(0);
+    if (!lvgl_port_lock(50)) return;
     lv_label_set_text(s_date_lbl, date_buf);
     lv_label_set_text(s_time_lbl, time_buf);
     lv_obj_set_x(s_tl_now, now_x);
@@ -128,7 +132,7 @@ void display_init(void)
         .miso_io_num     = -1,
         .quadwp_io_num   = -1,
         .quadhd_io_num   = -1,
-        .max_transfer_sz = DISPLAY_H_RES * DISPLAY_V_RES * sizeof(uint16_t),
+        .max_transfer_sz = DISPLAY_BUFFER_SIZE * sizeof(uint16_t),
     };
     ESP_ERROR_CHECK(spi_bus_initialize(SPI2_HOST, &bus_cfg, SPI_DMA_CH_AUTO));
 
@@ -140,7 +144,7 @@ void display_init(void)
         .lcd_cmd_bits       = 8,
         .lcd_param_bits     = 8,
         .spi_mode           = 0,
-        .trans_queue_depth  = 10,
+        .trans_queue_depth  = DISPLAY_SPI_QUEUE,
     };
     ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)SPI2_HOST, &io_cfg, &io_handle));
 
@@ -154,7 +158,8 @@ void display_init(void)
 
     ESP_ERROR_CHECK(esp_lcd_panel_reset(panel_handle));
     ESP_ERROR_CHECK(esp_lcd_panel_init(panel_handle));
-    ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panel_handle, false));
+    ESP_ERROR_CHECK(esp_lcd_panel_set_gap(panel_handle, DISPLAY_X_GAP, DISPLAY_Y_GAP));
+    ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panel_handle, DISPLAY_INVERT_COLOR));
     ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel_handle, true));
 
     const lvgl_port_cfg_t lvgl_cfg = ESP_LVGL_PORT_INIT_CONFIG();
@@ -164,19 +169,19 @@ void display_init(void)
         .io_handle     = io_handle,
         .panel_handle  = panel_handle,
         .color_format  = LV_COLOR_FORMAT_RGB565_SWAPPED,
-        .buffer_size   = DISPLAY_H_RES * DISPLAY_V_RES,
-        .double_buffer = true,
-        .hres          = DISPLAY_H_RES,
-        .vres          = DISPLAY_V_RES,
+        .buffer_size   = DISPLAY_BUFFER_SIZE,
+        .double_buffer = DISPLAY_DOUBLE_BUFFER,
+        .hres          = DISPLAY_LVGL_HRES,
+        .vres          = DISPLAY_LVGL_VRES,
         .monochrome    = false,
         .rotation = {
-            .swap_xy  = false,
-            .mirror_x = true,
-            .mirror_y = true,
+            .swap_xy  = DISPLAY_SWAP_XY,
+            .mirror_x = DISPLAY_MIRROR_X,
+            .mirror_y = DISPLAY_MIRROR_Y,
         },
         .flags = {
             .buff_dma    = true,
-            .buff_spiram = true,
+            .buff_spiram = DISPLAY_BUFF_SPIRAM,
             .swap_bytes  = false,
         },
     };
@@ -186,7 +191,9 @@ void display_init(void)
         return;
     }
 
-    lv_display_set_rotation(s_disp, LV_DISPLAY_ROTATION_90);
+    if (DISPLAY_LV_ROTATION != LV_DISPLAY_ROTATION_0) {
+        lv_display_set_rotation(s_disp, DISPLAY_LV_ROTATION);
+    }
 
     ESP_LOGI(TAG, "Display geinitialiseerd (%dx%d)", DISPLAY_H_RES, DISPLAY_V_RES);
 }
@@ -204,20 +211,20 @@ void display_show_home(void)
 
     /* Statusbalk */
     lv_obj_t *bar = lv_obj_create(s_home_scr);
-    lv_obj_set_size(bar, 160, TL_ROW_Y);
+    lv_obj_set_size(bar, DISPLAY_LG_W, BAR_H);
     lv_obj_set_pos(bar, 0, 0);
     style_rect(bar, COL_BAR_BG);
 
     s_date_lbl = lv_label_create(bar);
-    lv_obj_set_style_text_font(s_date_lbl, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(s_date_lbl, &DISPLAY_FONT, 0);
     lv_obj_set_style_text_color(s_date_lbl, COL_DATE_TEXT, 0);
-    lv_obj_align(s_date_lbl, LV_ALIGN_LEFT_MID, 3, 0);
+    lv_obj_align(s_date_lbl, LV_ALIGN_LEFT_MID, DISPLAY_CORNER_R + 3, 0);
     lv_label_set_text(s_date_lbl, "-- -- ---");
 
     s_time_lbl = lv_label_create(bar);
-    lv_obj_set_style_text_font(s_time_lbl, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_font(s_time_lbl, &DISPLAY_FONT, 0);
     lv_obj_set_style_text_color(s_time_lbl, COL_STATUS_TEXT, 0);
-    lv_obj_align(s_time_lbl, LV_ALIGN_RIGHT_MID, -3, 0);
+    lv_obj_align(s_time_lbl, LV_ALIGN_RIGHT_MID, -(DISPLAY_CORNER_R + 3), 0);
     lv_label_set_text(s_time_lbl, "--:--:--");
 
     /* Relay rijen */
@@ -226,8 +233,8 @@ void display_show_home(void)
 
         /* Gekleurde stip (actuele staat) */
         s_dot[i] = lv_obj_create(s_home_scr);
-        lv_obj_set_size(s_dot[i], 8, 8);
-        lv_obj_set_pos(s_dot[i], 2, row_y + 3);
+        lv_obj_set_size(s_dot[i], DOT_SIZE, DOT_SIZE);
+        lv_obj_set_pos(s_dot[i], 2, row_y + (TL_ROW_H - DOT_SIZE) / 2);
         lv_obj_set_style_bg_color(s_dot[i], COL_DOT_OFF, 0);
         lv_obj_set_style_bg_opa(s_dot[i], LV_OPA_COVER, 0);
         lv_obj_set_style_border_width(s_dot[i], 0, 0);
@@ -237,10 +244,10 @@ void display_show_home(void)
 
         /* Relay naam (afgekapt) */
         s_name_lbl[i] = lv_label_create(s_home_scr);
-        lv_obj_set_style_text_font(s_name_lbl[i], &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_font(s_name_lbl[i], &DISPLAY_FONT, 0);
         lv_obj_set_style_text_color(s_name_lbl[i], COL_NAME_TEXT, 0);
-        lv_obj_set_pos(s_name_lbl[i], 12, row_y + 2);
-        lv_obj_set_width(s_name_lbl[i], 42);
+        lv_obj_set_pos(s_name_lbl[i], NAME_X, row_y + (TL_ROW_H - DISPLAY_FONT_H) / 2);
+        lv_obj_set_width(s_name_lbl[i], NAME_W);
         lv_label_set_long_mode(s_name_lbl[i], LV_LABEL_LONG_CLIP);
         lv_label_set_text(s_name_lbl[i], "...");
 
@@ -298,7 +305,7 @@ void display_update_relay_states(void)
     localtime_r(&now, &t);
     int dow = (t.tm_wday + 6) % 7;  /* ma=0 … zo=6 */
 
-    lvgl_port_lock(0);
+    if (!lvgl_port_lock(50)) return;
     for (int i = 0; i < NUM_RELAYS; i++) {
         /* Stip: actuele hardware-staat */
         bool on = relay_get_state(i);
@@ -347,22 +354,25 @@ void display_show_qr_ap(void)
 {
     static const char QR_DATA[] = "WIFI:S:TimeSwitch-Setup;T:nopass;P:;;";
 
-    lvgl_port_lock(0);
+    static const lv_color_t COL_YELLOW = {.red = 255, .green = 215, .blue = 0};
+
+    lvgl_port_lock(-1);
 
     s_prev_scr = lv_scr_act();
 
     s_qr_scr = lv_obj_create(NULL);
-    lv_obj_set_style_bg_color(s_qr_scr, lv_color_make(10, 10, 30), 0);
+    lv_obj_set_style_bg_color(s_qr_scr, lv_color_make(0, 0, 0), 0);
     lv_obj_set_style_bg_opa(s_qr_scr, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(s_qr_scr, 0, 0);
 
     lv_obj_t *title = lv_label_create(s_qr_scr);
-    lv_label_set_text(title, "Scan QR code om te verbinden");
-    lv_obj_set_style_text_color(title, lv_color_make(0, 170, 68), 0);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_10, 0);
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 3);
+    lv_label_set_text(title, "Scan QR om te verbinden");
+    lv_obj_set_style_text_color(title, COL_YELLOW, 0);
+    lv_obj_set_style_text_font(title, &DISPLAY_FONT, 0);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, DISPLAY_CORNER_R + 3);
 
     lv_obj_t *qr = lv_qrcode_create(s_qr_scr);
-    lv_qrcode_set_size(qr, 100);
+    lv_qrcode_set_size(qr, DISPLAY_QR_SIZE);
     lv_qrcode_set_dark_color(qr, lv_color_make(0, 0, 0));
     lv_qrcode_set_light_color(qr, lv_color_make(255, 255, 255));
     lv_qrcode_update(qr, QR_DATA, strlen(QR_DATA));
@@ -370,9 +380,45 @@ void display_show_qr_ap(void)
 
     lv_obj_t *ssid = lv_label_create(s_qr_scr);
     lv_label_set_text(ssid, "TimeSwitch-Setup");
-    lv_obj_set_style_text_color(ssid, lv_color_make(204, 204, 204), 0);
-    lv_obj_set_style_text_font(ssid, &lv_font_montserrat_10, 0);
-    lv_obj_align(ssid, LV_ALIGN_BOTTOM_MID, 0, -3);
+    lv_obj_set_style_text_color(ssid, COL_YELLOW, 0);
+    lv_obj_set_style_text_font(ssid, &DISPLAY_FONT, 0);
+    lv_obj_align(ssid, LV_ALIGN_BOTTOM_MID, 0, -(DISPLAY_CORNER_R + 3));
+
+    lv_scr_load(s_qr_scr);
+    lvgl_port_unlock();
+}
+
+void display_show_qr_url(const char *url)
+{
+    static const lv_color_t COL_YELLOW = {.red = 255, .green = 215, .blue = 0};
+
+    lvgl_port_lock(-1);
+
+    s_prev_scr = lv_scr_act();
+
+    s_qr_scr = lv_obj_create(NULL);
+    lv_obj_set_style_bg_color(s_qr_scr, lv_color_make(0, 0, 0), 0);
+    lv_obj_set_style_bg_opa(s_qr_scr, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(s_qr_scr, 0, 0);
+
+    lv_obj_t *title = lv_label_create(s_qr_scr);
+    lv_label_set_text(title, "Open in browser");
+    lv_obj_set_style_text_color(title, COL_YELLOW, 0);
+    lv_obj_set_style_text_font(title, &DISPLAY_FONT, 0);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, DISPLAY_CORNER_R + 3);
+
+    lv_obj_t *qr = lv_qrcode_create(s_qr_scr);
+    lv_qrcode_set_size(qr, DISPLAY_QR_SIZE);
+    lv_qrcode_set_dark_color(qr, lv_color_make(0, 0, 0));
+    lv_qrcode_set_light_color(qr, lv_color_make(255, 255, 255));
+    lv_qrcode_update(qr, url, strlen(url));
+    lv_obj_align(qr, LV_ALIGN_CENTER, 0, 0);
+
+    lv_obj_t *lbl = lv_label_create(s_qr_scr);
+    lv_label_set_text(lbl, url);
+    lv_obj_set_style_text_color(lbl, COL_YELLOW, 0);
+    lv_obj_set_style_text_font(lbl, &DISPLAY_FONT, 0);
+    lv_obj_align(lbl, LV_ALIGN_BOTTOM_MID, 0, -(DISPLAY_CORNER_R + 3));
 
     lv_scr_load(s_qr_scr);
     lvgl_port_unlock();
@@ -382,7 +428,7 @@ void display_hide_qr_ap(void)
 {
     if (!s_qr_scr) return;
 
-    lvgl_port_lock(0);
+    lvgl_port_lock(-1);
     if (s_prev_scr) lv_scr_load(s_prev_scr);
     lv_obj_del(s_qr_scr);
     s_qr_scr   = NULL;

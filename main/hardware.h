@@ -15,16 +15,72 @@
 // Status LED (WS2812B RGB, aangestuurd via RMT)
 #define STATUS_LED_GPIO       GPIO_NUM_10
 
-// 1.77" TFT display (ST7735, 128x160, SPI: GND/VCC/SCK/SDA/RES/RS(DC)/CS/BLK)
-// BLK via GPIO18 met LEDC PWM voor helderheidsregeling
+// ── Display selectie ─────────────────────────────────────────────────────────
+// Uncomment het gewenste display. Slechts één tegelijk actief.
+// #define DISPLAY_USE_ST7735   // 1.77" ST7735 128×160 (huidig)
+#define DISPLAY_USE_ST7789   // 1.3"  ST7789 240×240 (eerste display, geen CS-pin)
+
+#if defined(DISPLAY_USE_ST7735)
 #define DISPLAY_SCLK_GPIO     GPIO_NUM_12
 #define DISPLAY_MOSI_GPIO     GPIO_NUM_13
+#define DISPLAY_CS_GPIO       GPIO_NUM_14
 #define DISPLAY_DC_GPIO       GPIO_NUM_15
 #define DISPLAY_RST_GPIO      GPIO_NUM_16
-#define DISPLAY_CS_GPIO       GPIO_NUM_14
 #define DISPLAY_BLK_GPIO      GPIO_NUM_18
 #define DISPLAY_H_RES         128
 #define DISPLAY_V_RES         160
+#define DISPLAY_INVERT_COLOR  false
+#define DISPLAY_MIRROR_X      true
+#define DISPLAY_MIRROR_Y      true
+#define DISPLAY_SWAP_XY       false
+#define DISPLAY_LV_ROTATION   LV_DISPLAY_ROTATION_90
+#define DISPLAY_BUFFER_SIZE   (DISPLAY_H_RES * DISPLAY_V_RES)
+#define DISPLAY_BUFF_SPIRAM   true
+#define DISPLAY_DOUBLE_BUFFER true
+#define DISPLAY_LG_W          DISPLAY_V_RES   // logische breedte na 90° rotatie
+#define DISPLAY_LG_H          DISPLAY_H_RES   // logische hoogte  na 90° rotatie
+#define DISPLAY_LVGL_HRES     DISPLAY_H_RES   // fysiek: LVGL doet software-rotatie
+#define DISPLAY_LVGL_VRES     DISPLAY_V_RES
+#define DISPLAY_X_GAP         0
+#define DISPLAY_Y_GAP         0
+#define DISPLAY_CORNER_R      0
+#define DISPLAY_QR_SIZE       80
+#define DISPLAY_SPI_QUEUE     10
+#define DISPLAY_FONT          lv_font_montserrat_10
+#define DISPLAY_FONT_H        10
+
+#elif defined(DISPLAY_USE_ST7789)
+#define DISPLAY_SCLK_GPIO     GPIO_NUM_12
+#define DISPLAY_MOSI_GPIO     GPIO_NUM_13
+#define DISPLAY_CS_GPIO       GPIO_NUM_14
+#define DISPLAY_DC_GPIO       GPIO_NUM_15
+#define DISPLAY_RST_GPIO      GPIO_NUM_16
+#define DISPLAY_BLK_GPIO      GPIO_NUM_18
+#define DISPLAY_H_RES         240
+#define DISPLAY_V_RES         280            // 1.3" ST7789 240×280
+#define DISPLAY_INVERT_COLOR  true           // ST7789 vereist kleurinversie
+#define DISPLAY_MIRROR_X      true           // 90° CW landscape via hardware MADCTL
+#define DISPLAY_MIRROR_Y      false
+#define DISPLAY_SWAP_XY       true           // hardware swap → 280×240 logisch
+#define DISPLAY_LV_ROTATION   LV_DISPLAY_ROTATION_0  // geen software rotatie
+#define DISPLAY_BUFFER_SIZE   (DISPLAY_H_RES * 20)   // partieel: 4800px < 32KB SPI-chunk
+#define DISPLAY_BUFF_SPIRAM   false              // intern SRAM: direct DMA, geen temp-kopie
+#define DISPLAY_DOUBLE_BUFFER true
+#define DISPLAY_LG_W          DISPLAY_V_RES   // logische breedte na hardware swap = 280
+#define DISPLAY_LG_H          DISPLAY_H_RES   // logische hoogte  na hardware swap = 240
+#define DISPLAY_LVGL_HRES     DISPLAY_LG_W    // logisch: hardware doet de swap
+#define DISPLAY_LVGL_VRES     DISPLAY_LG_H
+#define DISPLAY_X_GAP         20              // ST7789 intern 320 rijen, display 280 → offset 20
+#define DISPLAY_Y_GAP         0
+#define DISPLAY_CORNER_R      18
+#define DISPLAY_QR_SIZE       120
+#define DISPLAY_SPI_QUEUE     16
+#define DISPLAY_FONT          lv_font_montserrat_14
+#define DISPLAY_FONT_H        14
+
+#else
+#error "Geen display gedefinieerd — kies DISPLAY_USE_ST7735 of DISPLAY_USE_ST7789 in hardware.h"
+#endif
 
 // Actionbutton: hergebruikt de BOOT-knop van de T7-S3 (GPIO0). Bladeren door
 // display-pagina's (short press), AP+webserver activeren (long press).

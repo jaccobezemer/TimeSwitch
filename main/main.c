@@ -1,5 +1,6 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <freertos/semphr.h>
 
 #include <esp_system.h>
 #include <esp_log.h>
@@ -26,6 +27,16 @@ static const char* TAG = "main";
 static bool s_wifi_connected = false;
 static bool s_wifi_no_creds  = false;
 static bool s_wifi_skipped   = false; // true als WiFi bewust niet gestart (standalone modus)
+
+static void update_status_led(void);
+
+static void wifi_startup_task(void *arg)
+{
+    time_sync_init();
+    ota_server_start();
+    update_status_led();
+    vTaskDelete(NULL);
+}
 
 static void update_status_led(void)
 {
@@ -98,17 +109,24 @@ void relay_override_cancel(uint8_t relay_index)
 
 static i2c_master_bus_handle_t s_i2c_bus;
 static i2c_master_dev_handle_t s_mcp23017;
-static TaskHandle_t s_switch_task_handle;
+static TaskHandle_t            s_switch_task_handle;
+static SemaphoreHandle_t       s_i2c_mutex = NULL;
 
 static esp_err_t mcp_write_reg(uint8_t reg, uint8_t value)
 {
     uint8_t buf[2] = { reg, value };
-    return i2c_master_transmit(s_mcp23017, buf, sizeof(buf), 50);
+    xSemaphoreTake(s_i2c_mutex, portMAX_DELAY);
+    esp_err_t ret = i2c_master_transmit(s_mcp23017, buf, sizeof(buf), 50);
+    xSemaphoreGive(s_i2c_mutex);
+    return ret;
 }
 
 static esp_err_t mcp_read_reg(uint8_t reg, uint8_t *value)
 {
-    return i2c_master_transmit_receive(s_mcp23017, &reg, 1, value, 1, 50);
+    xSemaphoreTake(s_i2c_mutex, portMAX_DELAY);
+    esp_err_t ret = i2c_master_transmit_receive(s_mcp23017, &reg, 1, value, 1, 50);
+    xSemaphoreGive(s_i2c_mutex);
+    return ret;
 }
 
 static void IRAM_ATTR mcp23017_isr_handler(void *arg)
@@ -124,6 +142,8 @@ static bool s_mcp23017_present = false;
 // aangesloten) zonder het apparaat te laten crashen — relais/schema blijven werken.
 static bool mcp23017_init(void)
 {
+    s_i2c_mutex = xSemaphoreCreateMutex();
+
     i2c_master_bus_config_t bus_cfg = {
         .clk_source        = I2C_CLK_SRC_DEFAULT,
         .i2c_port          = I2C_NUM_0,
@@ -181,14 +201,17 @@ static void switch_task(void *arg)
 {
     s_switch_task_handle = xTaskGetCurrentTaskHandle();
 
-    // Lees beginstatus (wist ook een eventuele latente interrupt); pas toe zonder
-    // override zodat het schema kan sturen
+    // Lees beginstatus (wist ook een eventuele latente interrupt).
+    // Schakelaars die bij boot AAN staan worden als override geregistreerd,
+    // zodat het relais ingeschakeld blijft totdat het schema overgaat.
     uint8_t port = 0xFF;
     mcp_read_reg(MCP23017_GPIOA, &port);
     uint8_t debounced = ~port; // invert: PORTA-pin laag = schakelaar gesloten = actief
 
-    for (int i = 0; i < NUM_RELAYS; i++)
-        relay_set_state(i, (debounced >> i) & 1);
+    for (int i = 0; i < NUM_RELAYS; i++) {
+        if ((debounced >> i) & 1)
+            relay_override_set(i, true);
+    }
     leds_update();
 
     while (true) {
@@ -291,7 +314,8 @@ static void on_time_synced_cb(const struct tm *t)
 // Start AP + captive portal + volledige webinterface. Gebruikt bij ontbrekende
 // Volledige web UI via AP — aangeroepen via long press actionbutton.
 // Captive portal wordt hier NIET gestart (poort 80 conflict); alleen ota_server.
-static bool s_ap_active = false;
+static bool s_ap_active      = false;
+static bool s_url_qr_showing = false;
 
 static void activate_ap_mode(void)
 {
@@ -321,9 +345,7 @@ static void wifi_event_cb(wifi_mgr_event_t event, void* arg)
         ESP_LOGI(TAG, "WiFi connected");
         s_wifi_connected = true;
         s_wifi_no_creds  = false;
-        time_sync_init();
-        ota_server_start();
-        update_status_led();
+        xTaskCreate(wifi_startup_task, "wifi_startup", 4096, NULL, 5, NULL);
         break;
     case WIFI_MGR_EVENT_NO_CREDENTIALS:
         // Alleen relevant als WiFi-modus = altijd verbinden (mode 1).
@@ -331,10 +353,12 @@ static void wifi_event_cb(wifi_mgr_event_t event, void* arg)
         // dus dit event treedt in de praktijk nooit op.
         if (settings_get()->wifi_mode == 1) {
             ESP_LOGW(TAG, "No credentials - captive portal starten voor WiFi-setup");
-            s_wifi_no_creds = true;
+            s_wifi_no_creds  = true;
+            s_ap_active      = true;
             wifi_manager_start_ap();
             captive_portal_start();
             update_status_led();
+            display_show_qr_ap();
         }
         break;
     case WIFI_MGR_EVENT_DISCONNECTED:
@@ -358,6 +382,19 @@ static void button_long_press_cb(void *arg, void *data)
     if (s_ap_active) {
         ESP_LOGI(TAG, "Long press — AP modus uitschakelen");
         deactivate_ap_mode();
+    } else if (s_url_qr_showing) {
+        ESP_LOGI(TAG, "Long press — URL QR verbergen");
+        display_hide_qr_ap();
+        s_url_qr_showing = false;
+    } else if (s_wifi_connected) {
+        const char *ip = wifi_manager_get_ip_str();
+        if (ip) {
+            char url[32];
+            snprintf(url, sizeof(url), "http://%s/", ip);
+            ESP_LOGI(TAG, "Long press — URL QR tonen: %s", url);
+            display_show_qr_url(url);
+            s_url_qr_showing = true;
+        }
     } else {
         ESP_LOGI(TAG, "Long press — AP + webserver handmatig geactiveerd");
         activate_ap_mode();

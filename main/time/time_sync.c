@@ -29,6 +29,11 @@ esp_err_t time_sync_init(void)
 {
     apply_timezone();
 
+    if (esp_sntp_enabled()) {
+        ESP_LOGI(TAG, "SNTP al actief, overgeslagen");
+        return ESP_OK;
+    }
+
     esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
     esp_sntp_setservername(0, CONFIG_TIMESWITCH_NTP_SERVER);
     esp_sntp_set_time_sync_notification_cb(sntp_sync_cb);

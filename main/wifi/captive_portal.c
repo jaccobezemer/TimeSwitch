@@ -66,6 +66,16 @@ static esp_err_t portal_get_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+// Apple/Android/Windows sturen detectie-requests naar specifieke URLs om te
+// controleren of er een captive portal is. Redirect alles naar de setup-pagina.
+static esp_err_t portal_redirect_handler(httpd_req_t *req)
+{
+    httpd_resp_set_status(req, "302 Found");
+    httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
+    httpd_resp_send(req, NULL, 0);
+    return ESP_OK;
+}
+
 static void portal_restart_cb(void *arg)
 {
     esp_restart();
@@ -137,8 +147,9 @@ esp_err_t captive_portal_start(void)
     if (s_server) return ESP_OK;
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.server_port = 80;
-    config.stack_size  = 4096;
+    config.server_port  = 80;
+    config.stack_size   = 4096;
+    config.uri_match_fn = httpd_uri_match_wildcard;
 
     esp_err_t err = httpd_start(&s_server, &config);
     if (err != ESP_OK) {
@@ -146,10 +157,13 @@ esp_err_t captive_portal_start(void)
         return err;
     }
 
-    httpd_uri_t get_uri  = { .uri = "/", .method = HTTP_GET,  .handler = portal_get_handler  };
-    httpd_uri_t post_uri = { .uri = "/", .method = HTTP_POST, .handler = portal_post_handler };
+    // Exacte handlers eerst registreren — ze hebben voorrang op de wildcard.
+    httpd_uri_t get_uri      = { .uri = "/",  .method = HTTP_GET,  .handler = portal_get_handler      };
+    httpd_uri_t post_uri     = { .uri = "/",  .method = HTTP_POST, .handler = portal_post_handler     };
+    httpd_uri_t redirect_uri = { .uri = "/*", .method = HTTP_GET,  .handler = portal_redirect_handler };
     httpd_register_uri_handler(s_server, &get_uri);
     httpd_register_uri_handler(s_server, &post_uri);
+    httpd_register_uri_handler(s_server, &redirect_uri);
 
     ESP_LOGI(TAG, "Captive portal gestart — http://192.168.4.1");
     return ESP_OK;

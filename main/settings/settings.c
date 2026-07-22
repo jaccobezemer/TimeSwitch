@@ -20,15 +20,19 @@ static const uint8_t  DEFAULT_TYPES[]    = { RELAY_1_TYPE, RELAY_2_TYPE, RELAY_3
 static const uint16_t DEFAULT_PULSE_MS[] = { RELAY_PULSE_MS, RELAY_PULSE_MS, RELAY_PULSE_MS,
                                               RELAY_PULSE_MS, RELAY_PULSE_MS, RELAY_PULSE_MS,
                                               RELAY_PULSE_MS, RELAY_PULSE_MS };
-_Static_assert(sizeof(DEFAULT_TYPES)    / sizeof(DEFAULT_TYPES[0])    >= NUM_RELAYS, "Voeg RELAY_N_TYPE toe in hardware.h en DEFAULT_TYPES");
-_Static_assert(sizeof(DEFAULT_PULSE_MS) / sizeof(DEFAULT_PULSE_MS[0]) >= NUM_RELAYS, "Voeg entry toe in DEFAULT_PULSE_MS");
+_Static_assert(sizeof(DEFAULT_TYPES)    / sizeof(DEFAULT_TYPES[0])    >= NUM_RELAYS, "Add RELAY_N_TYPE in hardware.h and DEFAULT_TYPES");
+_Static_assert(sizeof(DEFAULT_PULSE_MS) / sizeof(DEFAULT_PULSE_MS[0]) >= NUM_RELAYS, "Add entry in DEFAULT_PULSE_MS");
 
 static void load_defaults(void)
 {
     strlcpy(s_settings.wifi_ssid,     CONFIG_TIMESWITCH_WIFI_SSID,     sizeof(s_settings.wifi_ssid));
     strlcpy(s_settings.wifi_password, CONFIG_TIMESWITCH_WIFI_PASSWORD, sizeof(s_settings.wifi_password));
-    s_settings.wifi_mode     = 1;  // default: altijd WiFi proberen (backward compatible)
-    s_settings.backlight_pct = 50; // default: 50% helderheid
+#ifdef CONFIG_TIMESWITCH_WIFI_MODE_ALWAYS
+    s_settings.wifi_mode = 1;
+#else
+    s_settings.wifi_mode = 0;
+#endif
+    s_settings.backlight_pct = CONFIG_TIMESWITCH_BACKLIGHT_PCT;
 
     for (int r = 0; r < NUM_RELAYS; r++) {
         snprintf(s_settings.relay_names[r], RELAY_NAME_MAX_LEN, "Relay %d", r + 1);
@@ -60,19 +64,19 @@ static void load_from_nvs(void)
 
     len = sizeof(s_settings.schedules);
     if (nvs_get_blob(h, "schedules", s_settings.schedules, &len) != ESP_OK)
-        ESP_LOGW(TAG, "Geen schema's in NVS, gebruik defaults.");
+        ESP_LOGW(TAG, "No schedules in NVS, using defaults.");
 
     len = sizeof(s_settings.relay_names);
     if (nvs_get_blob(h, "relay_names", s_settings.relay_names, &len) != ESP_OK)
-        ESP_LOGI(TAG, "Geen relaynamen in NVS, gebruik defaults.");
+        ESP_LOGI(TAG, "No relay names in NVS, using defaults.");
 
     len = sizeof(s_settings.relay_type);
     if (nvs_get_blob(h, "relay_type", s_settings.relay_type, &len) != ESP_OK)
-        ESP_LOGI(TAG, "Geen relaytype in NVS, gebruik defaults.");
+        ESP_LOGI(TAG, "No relay type in NVS, using defaults.");
 
     len = sizeof(s_settings.relay_pulse_ms);
     if (nvs_get_blob(h, "relay_pulse", s_settings.relay_pulse_ms, &len) != ESP_OK)
-        ESP_LOGI(TAG, "Geen pulse_ms in NVS, gebruik defaults.");
+        ESP_LOGI(TAG, "No pulse_ms in NVS, using defaults.");
 
     nvs_get_u8(h, "wifi_mode",  &s_settings.wifi_mode);
     nvs_get_u8(h, "bl_pct",    &s_settings.backlight_pct);
@@ -144,7 +148,7 @@ esp_err_t settings_set_schedule_for_relay(uint8_t relay_index, const relay_sched
     }
 
     xSemaphoreGive(s_mutex);
-    ESP_LOGI(TAG, "Schema voor relay %d opgeslagen", relay_index + 1);
+    ESP_LOGI(TAG, "Schedule for relay %d saved", relay_index + 1);
     return ret;
 }
 
@@ -209,7 +213,7 @@ esp_err_t settings_set_wifi_mode(uint8_t mode)
     }
 
     xSemaphoreGive(s_mutex);
-    ESP_LOGI(TAG, "WiFi-modus opgeslagen: %d (%s)", mode, mode ? "altijd WiFi" : "standalone");
+    ESP_LOGI(TAG, "WiFi mode saved: %d (%s)", mode, mode ? "always connect" : "standalone");
     return ret;
 }
 
@@ -230,7 +234,7 @@ esp_err_t settings_set_backlight_pct(uint8_t pct)
     }
 
     xSemaphoreGive(s_mutex);
-    ESP_LOGI(TAG, "Backlight opgeslagen: %d%%", pct);
+    ESP_LOGI(TAG, "Backlight saved: %d%%", pct);
     return ret;
 }
 
