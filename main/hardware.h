@@ -82,10 +82,15 @@
 #error "Geen display gedefinieerd — kies DISPLAY_USE_ST7735 of DISPLAY_USE_ST7789 in hardware.h"
 #endif
 
-// Actionbutton: hergebruikt de BOOT-knop van de T7-S3 (GPIO0). Bladeren door
-// display-pagina's (short press), AP+webserver activeren (long press).
-// Actief laag — GPIO0 heeft al een externe pull-up t.b.v. de boot-strapping.
+// Primary action button: reuses the T7-S3 BOOT button (GPIO0).
+// Single press = next display page, long press (2 s) = commissioning mode.
+// Active-low — GPIO0 already has an external pull-up for boot strapping.
 #define ACTION_BUTTON_GPIO    GPIO_NUM_0
+
+// External commissioning button on DIN enclosure (active-low, internal pull-up).
+// Wired to GND when pressed. Same behaviour as ACTION_BUTTON_GPIO.
+// Change to any free GPIO if the PCB uses a different pin.
+#define EXT_BUTTON_GPIO       GPIO_NUM_47
 
 // I2C bus voor MCP23017: schakelaars en LEDs
 #define I2C_SDA_GPIO          GPIO_NUM_21

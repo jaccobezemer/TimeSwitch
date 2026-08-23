@@ -18,7 +18,7 @@
 #include "ota_server.h"
 #include "status_led.h"
 #include "display.h"
-#include "ds1307.h"
+#include "rtc.h"
 #include "button_gpio.h"
 #include "iot_button.h"
 
@@ -300,13 +300,12 @@ static void check_relay_schedule(void)
     display_update_relay_states();
 }
 
-/* ── DS1307 RTC ──────────────────────────────────────────────────────── */
-// Wordt aangeroepen bij elke geldige tijd-update (NTP-sync of handmatige
-// invoer via de webinterface) — schrijft die tijd terug naar de DS1307.
+// Called on every valid time update (NTP sync or manual web UI entry) —
+// writes the new time back to the RTC to keep it in sync.
 static void on_time_synced_cb(const struct tm *t)
 {
-    if (ds1307_set_time(t)) {
-        ESP_LOGI(TAG, "DS1307 bijgewerkt");
+    if (rtc_set_time(t)) {
+        ESP_LOGI(TAG, RTC_NAME " updated");
     }
     update_status_led();
 }
@@ -315,12 +314,14 @@ static void on_time_synced_cb(const struct tm *t)
 // Volledige web UI via AP — aangeroepen via long press actionbutton.
 // Captive portal wordt hier NIET gestart (poort 80 conflict); alleen ota_server.
 static bool s_ap_active      = false;
+static bool s_ap_manual      = false; // AP started via long press (not captive portal)
 static bool s_url_qr_showing = false;
 
 static void activate_ap_mode(void)
 {
     s_wifi_no_creds = true;
     s_ap_active     = true;
+    s_ap_manual     = true;
     wifi_manager_start_ap();
     ota_server_start();
     update_status_led();
@@ -330,6 +331,7 @@ static void activate_ap_mode(void)
 static void deactivate_ap_mode(void)
 {
     s_ap_active     = false;
+    s_ap_manual     = false;
     s_wifi_no_creds = false;
     wifi_manager_stop_ap();
     display_hide_qr_ap();
@@ -359,6 +361,20 @@ static void wifi_event_cb(wifi_mgr_event_t event, void* arg)
             captive_portal_start();
             update_status_led();
             display_show_qr_ap();
+        }
+        break;
+    case WIFI_MGR_EVENT_AP_STA_CONNECTED:
+        // A client joined our AP — hide the QR screen so the home screen is visible
+        // while the device is being configured. LED keeps blinking blue (AP still active).
+        display_hide_qr_ap();
+        break;
+    case WIFI_MGR_EVENT_AP_STA_DISCONNECTED:
+        // In standalone mode the AP was started manually for a single configuration
+        // session — shut it down when the client leaves. In no-credentials mode
+        // (s_wifi_no_creds) keep the AP up so the user can reconnect and try again.
+        if (s_ap_active && s_ap_manual) {
+            ESP_LOGI(TAG, "Client disconnected — shutting down standalone AP");
+            deactivate_ap_mode();
         }
         break;
     case WIFI_MGR_EVENT_DISCONNECTED:
@@ -401,24 +417,27 @@ static void button_long_press_cb(void *arg, void *data)
     }
 }
 
-static void action_button_init(void)
+static void register_button(gpio_num_t gpio)
 {
     button_config_t btn_cfg = {0};
     button_gpio_config_t gpio_cfg = {
-        .gpio_num     = ACTION_BUTTON_GPIO,
+        .gpio_num     = gpio,
         .active_level = 0,
     };
-
     button_handle_t btn;
     if (iot_button_new_gpio_device(&btn_cfg, &gpio_cfg, &btn) != ESP_OK) {
-        ESP_LOGW(TAG, "Actionbutton init mislukt");
+        ESP_LOGW(TAG, "Button init failed (GPIO %d)", gpio);
         return;
     }
-
-    iot_button_register_cb(btn, BUTTON_SINGLE_CLICK, NULL, button_single_click_cb, NULL);
-
     button_event_args_t long_press_args = { .long_press.press_time = 2000 };
-    iot_button_register_cb(btn, BUTTON_LONG_PRESS_START, &long_press_args, button_long_press_cb, NULL);
+    iot_button_register_cb(btn, BUTTON_SINGLE_CLICK,    NULL,            button_single_click_cb, NULL);
+    iot_button_register_cb(btn, BUTTON_LONG_PRESS_START, &long_press_args, button_long_press_cb,  NULL);
+}
+
+static void action_button_init(void)
+{
+    register_button(ACTION_BUTTON_GPIO);
+    register_button(EXT_BUTTON_GPIO);
 }
 
 /* ── Entry Point ─────────────────────────────────────────────────────── */
@@ -437,21 +456,21 @@ void app_main(void)
         xTaskCreate(switch_task, "switch_task", 4096, NULL, 5, NULL);
     }
 
-    // DS1307 deelt de I2C-bus met de MCP23017; geeft tijd als fallback zolang er
-    // geen WiFi/NTP is. Wordt bijgewerkt zodra NTP of een handmatige invoer lukt.
-    if (ds1307_init(s_i2c_bus)) {
+    // RTC shares the I2C bus with the MCP23017; provides time as fallback until
+    // WiFi/NTP is available. Updated whenever NTP syncs or manual entry succeeds.
+    if (rtc_init(s_i2c_bus)) {
         struct tm rtc_time;
-        bool valid = !ds1307_was_halted()
-                  && ds1307_get_time(&rtc_time)
-                  && ds1307_time_is_plausible(&rtc_time);
+        bool valid = !rtc_was_halted()
+                  && rtc_get_time(&rtc_time)
+                  && rtc_time_is_plausible(&rtc_time);
         if (valid) {
             time_sync_set_from_rtc(&rtc_time);
         } else {
-            ESP_LOGW(TAG, "DS1307 tijd onbetrouwbaar of nooit ingesteld — wacht op handmatige invoer of NTP");
+            ESP_LOGW(TAG, RTC_NAME " time unreliable or never set — waiting for manual entry or NTP");
         }
         time_sync_set_synced_cb(on_time_synced_cb);
     } else {
-        ESP_LOGW(TAG, "DS1307 niet gevonden — wacht op handmatige invoer of NTP");
+        ESP_LOGW(TAG, RTC_NAME " not found — waiting for manual entry or NTP");
     }
     update_status_led();
 

@@ -27,7 +27,11 @@ static esp_netif_t        *s_ap_netif   = NULL;
 static void wifi_event_handler(void *arg, esp_event_base_t event_base,
                                int32_t event_id, void *event_data)
 {
-    if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
+    if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_AP_STACONNECTED) {
+        if (s_callback) s_callback(WIFI_MGR_EVENT_AP_STA_CONNECTED, NULL);
+    } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_AP_STADISCONNECTED) {
+        if (s_callback) s_callback(WIFI_MGR_EVENT_AP_STA_DISCONNECTED, NULL);
+    } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
         if (s_ap_mode) return;

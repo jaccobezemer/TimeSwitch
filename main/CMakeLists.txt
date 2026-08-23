@@ -1,3 +1,9 @@
+if(CONFIG_TIMESWITCH_RTC_DS3231)
+    set(RTC_SRC "rtc/ds3231.c")
+else()
+    set(RTC_SRC "rtc/ds1307.c")
+endif()
+
 idf_component_register(
     SRCS
         "main.c"
@@ -10,7 +16,7 @@ idf_component_register(
         "ota/ota_server.c"
         "status_led/status_led.c"
         "display/display.c"
-        "rtc/ds1307.c"
+        ${RTC_SRC}
     INCLUDE_DIRS
         "."
         "relay"

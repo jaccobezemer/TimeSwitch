@@ -33,6 +33,17 @@ config TIMESWITCH_BACKLIGHT_PCT
     help
         Initial backlight brightness (0–100 %). Can be changed via the web interface.
 
+choice TIMESWITCH_RTC
+    prompt "RTC chip"
+    default TIMESWITCH_RTC_DS3231
+
+    config TIMESWITCH_RTC_DS1307
+        bool "DS1307"
+
+    config TIMESWITCH_RTC_DS3231
+        bool "DS3231 (recommended, 3.3 V native)"
+endchoice
+
 config TIMESWITCH_NTP_SERVER
     string "NTP server address"
     default "pool.ntp.org"

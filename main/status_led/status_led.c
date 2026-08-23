@@ -58,7 +58,7 @@ void status_led_init(void)
         .strip_gpio_num        = STATUS_LED_GPIO,
         .max_leds              = 1,
         .led_model             = LED_MODEL_WS2812,
-        .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB,
+        .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_RGB,
     };
     led_strip_rmt_config_t rmt_cfg = {
         .clk_src       = RMT_CLK_SRC_DEFAULT,
