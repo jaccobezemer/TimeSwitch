@@ -58,6 +58,9 @@ static esp_timer_handle_t s_time_timer = NULL;
 static lv_obj_t *s_qr_scr  = NULL;
 static lv_obj_t *s_prev_scr = NULL;
 
+/* ── IP label handle ──────────────────────────────────────────────────────── */
+static lv_obj_t *s_ip_lbl = NULL;
+
 /* ── Dutch locale strings ─────────────────────────────────────────────────── */
 static const char *DAY_NL[]   = {"zo","ma","di","wo","do","vr","za"};
 static const char *MONTH_NL[] = {"jan","feb","mrt","apr","mei","jun",
@@ -227,6 +230,13 @@ void display_show_home(void)
     lv_obj_align(s_time_lbl, LV_ALIGN_RIGHT_MID, -(DISPLAY_CORNER_R + 3), 0);
     lv_label_set_text(s_time_lbl, "--:--:--");
 
+    s_ip_lbl = lv_label_create(bar);
+    lv_obj_set_style_text_font(s_ip_lbl, &DISPLAY_FONT, 0);
+    lv_obj_set_style_text_color(s_ip_lbl, COL_DATE_TEXT, 0);
+    lv_obj_align(s_ip_lbl, LV_ALIGN_CENTER, 0, 0);
+    lv_label_set_text(s_ip_lbl, "");
+    lv_obj_add_flag(s_ip_lbl, LV_OBJ_FLAG_HIDDEN);
+
     /* Relay rijen */
     for (int i = 0; i < NUM_RELAYS; i++) {
         int row_y = TL_ROW_Y + i * TL_ROW_H;
@@ -356,6 +366,7 @@ void display_show_qr_ap(void)
 
     static const lv_color_t COL_YELLOW = {.red = 255, .green = 215, .blue = 0};
 
+    display_set_backlight(100);
     lvgl_port_lock(-1);
 
     s_prev_scr = lv_scr_act();
@@ -433,6 +444,66 @@ void display_hide_qr_ap(void)
     lv_obj_del(s_qr_scr);
     s_qr_scr   = NULL;
     s_prev_scr = NULL;
+    lvgl_port_unlock();
+
+    display_set_backlight(settings_get()->backlight_pct);
+}
+
+/* ── IP in statusbalk ────────────────────────────────────────────────────── */
+void display_set_ip(const char *ip)
+{
+    if (!s_ip_lbl) return;
+    if (!lvgl_port_lock(-1)) return;
+    if (ip && ip[0]) {
+        lv_label_set_text(s_ip_lbl, ip);
+        lv_obj_remove_flag(s_ip_lbl, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_label_set_text(s_ip_lbl, "");
+        lv_obj_add_flag(s_ip_lbl, LV_OBJ_FLAG_HIDDEN);
+    }
+    lvgl_port_unlock();
+}
+
+bool display_qr_is_showing(void)
+{
+    return s_qr_scr != NULL;
+}
+
+/* ── Herstart / factory-reset waarschuwingsscherm ─────────────────────────── */
+static lv_obj_t *s_warn_scr = NULL;
+static lv_obj_t *s_warn_lbl = NULL;
+
+void display_show_restart_warning(bool factory_mode)
+{
+    lvgl_port_lock(-1);
+    if (!s_warn_scr) {
+        s_warn_scr = lv_obj_create(NULL);
+        lv_obj_set_style_bg_color(s_warn_scr, lv_color_make(140, 0, 0), 0);
+        lv_obj_set_style_bg_opa(s_warn_scr, LV_OPA_COVER, 0);
+
+        s_warn_lbl = lv_label_create(s_warn_scr);
+        lv_obj_set_style_text_color(s_warn_lbl, lv_color_make(255, 255, 255), 0);
+        lv_obj_set_style_text_font(s_warn_lbl, &DISPLAY_FONT, 0);
+        lv_label_set_long_mode(s_warn_lbl, LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(s_warn_lbl, DISPLAY_LG_W - 20);
+        lv_obj_set_style_text_align(s_warn_lbl, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(s_warn_lbl, LV_ALIGN_CENTER, 0, 0);
+    }
+    lv_label_set_text(s_warn_lbl, factory_mode
+        ? "Loslaten =\nFabrieksinstellingen\nherstellen"
+        : "Loslaten =\nHerstart\n\nHoud vast (10s)\nvoor fabrieksinstellingen");
+    lv_scr_load(s_warn_scr);
+    lvgl_port_unlock();
+}
+
+void display_hide_restart_warning(void)
+{
+    if (!s_warn_scr) return;
+    lvgl_port_lock(-1);
+    if (s_home_scr) lv_scr_load(s_home_scr);
+    lv_obj_del(s_warn_scr);
+    s_warn_scr = NULL;
+    s_warn_lbl = NULL;
     lvgl_port_unlock();
 }
 

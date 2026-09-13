@@ -3,17 +3,17 @@
 
 // GPIO pins for 8 relays on LILYGO T7-S3
 // GPIO2 = battery detection, GPIO17 = LED, GPIO43/44 = UART — niet gebruiken
-#define RELAY_1_GPIO GPIO_NUM_1
-#define RELAY_2_GPIO GPIO_NUM_3
-#define RELAY_3_GPIO GPIO_NUM_4
-#define RELAY_4_GPIO GPIO_NUM_5
-#define RELAY_5_GPIO GPIO_NUM_6
-#define RELAY_6_GPIO GPIO_NUM_7
-#define RELAY_7_GPIO GPIO_NUM_8
-#define RELAY_8_GPIO GPIO_NUM_9
+#define RELAY_1_GPIO GPIO_NUM_3
+#define RELAY_2_GPIO GPIO_NUM_1
+#define RELAY_3_GPIO GPIO_NUM_5
+#define RELAY_4_GPIO GPIO_NUM_4
+#define RELAY_5_GPIO GPIO_NUM_7
+#define RELAY_6_GPIO GPIO_NUM_6
+#define RELAY_7_GPIO GPIO_NUM_9
+#define RELAY_8_GPIO GPIO_NUM_8
 
 // Status LED (WS2812B RGB, aangestuurd via RMT)
-#define STATUS_LED_GPIO       GPIO_NUM_10
+#define STATUS_LED_GPIO       GPIO_NUM_10   // losse WS2812B op de custom PCB
 
 // ── Display selectie ─────────────────────────────────────────────────────────
 // Uncomment het gewenste display. Slechts één tegelijk actief.
@@ -123,5 +123,32 @@
 #define RELAY_6_TYPE  RELAY_TYPE_IMPULSE
 #define RELAY_7_TYPE  RELAY_TYPE_IMPULSE
 #define RELAY_8_TYPE  RELAY_TYPE_IMPULSE
+
+// Schakelaar-input types
+#define SWITCH_TYPE_MAINTAINED 0  // schakelaar: positie = relaisstatus
+#define SWITCH_TYPE_PULSE      1  // drukknop: elke druk wisselt relaisstatus
+
+// Per-relais schakelaartype — stel in op SWITCH_TYPE_MAINTAINED of SWITCH_TYPE_PULSE
+#define RELAY_1_SWITCH_TYPE  SWITCH_TYPE_PULSE
+#define RELAY_2_SWITCH_TYPE  SWITCH_TYPE_PULSE
+#define RELAY_3_SWITCH_TYPE  SWITCH_TYPE_PULSE
+#define RELAY_4_SWITCH_TYPE  SWITCH_TYPE_PULSE
+#define RELAY_5_SWITCH_TYPE  SWITCH_TYPE_PULSE
+#define RELAY_6_SWITCH_TYPE  SWITCH_TYPE_PULSE
+#define RELAY_7_SWITCH_TYPE  SWITCH_TYPE_PULSE
+#define RELAY_8_SWITCH_TYPE  SWITCH_TYPE_PULSE
+
+// Per-relais override-timeout in seconden.
+// 0 = huidige gedrag: override geldt tot het volgende schema-event.
+// >0 = override wordt na dit aantal seconden automatisch opgeheven en het relais
+//      valt terug op het schema, ongeacht of er al een schema-overgang was.
+#define RELAY_1_OVERRIDE_TIMEOUT_S  0
+#define RELAY_2_OVERRIDE_TIMEOUT_S  0
+#define RELAY_3_OVERRIDE_TIMEOUT_S  0
+#define RELAY_4_OVERRIDE_TIMEOUT_S  0
+#define RELAY_5_OVERRIDE_TIMEOUT_S  0
+#define RELAY_6_OVERRIDE_TIMEOUT_S  0
+#define RELAY_7_OVERRIDE_TIMEOUT_S  0
+#define RELAY_8_OVERRIDE_TIMEOUT_S  0
 
 #endif // HARDWARE_H

@@ -58,7 +58,14 @@ void status_led_init(void)
         .strip_gpio_num        = STATUS_LED_GPIO,
         .max_leds              = 1,
         .led_model             = LED_MODEL_WS2812,
+#if defined(STATUS_LED_USE_BUILTIN)
+        // De ingebouwde LED van de T7-S3 lijkt een ander kleurformaat te gebruiken
+        // dan de losse WS2812B op de custom PCB (die is bevestigd RGB). GRB is de
+        // gangbare volgorde bij de meeste WS2812-klonen — probeer dit eerst.
+        .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB,
+#else
         .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_RGB,
+#endif
     };
     led_strip_rmt_config_t rmt_cfg = {
         .clk_src       = RMT_CLK_SRC_DEFAULT,

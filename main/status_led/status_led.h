@@ -2,7 +2,7 @@
 #define STATUS_LED_H
 
 typedef enum {
-    STATUS_NORMAL,             // continu groen     — tijd geldig, alles OK
+    STATUS_NORMAL,             // continu groen      — tijd geldig, alles OK
     STATUS_RTC_INVALID,        // knipperend rood    — geen geldige tijd (RTC leeg/onbetrouwbaar, nog niet ingesteld)
     STATUS_NO_WIFI_CREDS,      // knipperend blauw   — geen WiFi-credentials (AP/configuratiemodus)
     STATUS_WIFI_DISCONNECTED,  // ademend blauw      — WiFi niet verbonden

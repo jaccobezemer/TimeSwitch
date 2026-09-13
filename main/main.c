@@ -5,6 +5,7 @@
 #include <esp_system.h>
 #include <esp_log.h>
 #include <esp_err.h>
+#include <esp_timer.h>
 #include <string.h>
 #include "driver/i2c_master.h"
 #include "driver/gpio.h"
@@ -58,17 +59,121 @@ static uint8_t s_override_active = 0; // Bitmask: 1 if override is active for th
 static uint8_t s_override_state = 0; // Bitmask: desired state during override
 static uint8_t s_override_base_schedule = 0; // Bitmask: schedule state at the moment of activation
 static uint8_t s_override_base_valid = 0; // Bitmask: 1 if base schedule state has been captured
+static uint8_t s_override_show_badge = 0; // Bitmask: 1 = override wijkt af van een ACTIEF schema (UI: "Negeert schema")
+static int64_t s_override_start_us[NUM_RELAYS]; // esp_timer_get_time() op het moment van activeren
+static esp_timer_handle_t s_override_timer[NUM_RELAYS]; // exacte override-timeout per relais
 
 void ws_broadcast_all_relay_states(void);
 static void leds_update(void);
 
+// Bepaalt of een relais volgens het schema nu AAN zou moeten staan (los van override).
+static bool schedule_should_be_on(uint8_t relay_index)
+{
+    struct tm t;
+    time_sync_get_localtime(&t);
+    int dow = (t.tm_wday + 6) % 7;
+    int now_min = t.tm_hour * 60 + t.tm_min;
+
+    const day_schedule_t* day = &settings_get()->schedules[relay_index].days[dow];
+    if (!day->enabled) return false;
+
+    int on_min = day->on_hour * 60 + day->on_min;
+    int off_min = day->off_hour * 60 + day->off_min;
+    if (on_min < off_min) return (now_min >= on_min && now_min < off_min);
+    return (now_min >= on_min || now_min < off_min);
+}
+
+// Staat er voor de huidige dag überhaupt een schema aan voor dit relais?
+static bool schedule_day_enabled(uint8_t relay_index)
+{
+    struct tm t;
+    time_sync_get_localtime(&t);
+    int dow = (t.tm_wday + 6) % 7;
+    return settings_get()->schedules[relay_index].days[dow].enabled;
+}
+
+// esp_timer-callback: vuurt exact na de ingestelde override-timeout (relay_override_timeout_s).
+static void override_timeout_cb(void *arg)
+{
+    uint8_t i = (uint8_t)(intptr_t)arg;
+    if (!((s_override_active >> i) & 1)) return; // override al eerder beëindigd
+    if (!time_sync_is_synced()) return;          // geen geldige tijd, kan niet terugvallen op schema
+
+    bool should_be_on = schedule_should_be_on(i);
+    s_override_active &= ~(1 << i);
+    s_override_show_badge &= ~(1 << i);
+
+    ESP_LOGI(TAG, "Override timeout (%us) on relay %d: terug naar schema.",
+             settings_get()->relay_override_timeout_s[i], i + 1);
+
+    if (relay_get_state(i) != should_be_on) {
+        relay_set_state(i, should_be_on);
+        leds_update();
+        ws_broadcast_all_relay_states();
+    }
+    display_update_relay_states();
+}
 
 void relay_override_set(uint8_t relay_index, bool on)
 {
     if (relay_index >= NUM_RELAYS) return;
 
+    bool has_time     = time_sync_is_synced();
+    bool day_enabled  = has_time && schedule_day_enabled(relay_index);
+    bool should_be_on = has_time && schedule_should_be_on(relay_index);
+
+    // De gekozen stand is toch al wat een ACTIEF schema nu zelf ook zou doen: er is
+    // niets om te "negeren" — gewoon direct zetten, geen override. Let op: dit geldt
+    // NIET simpelweg omdat de dag geen schema heeft — dan zou check_relay_schedule()
+    // (die zonder override altijd should_be_on afdwingt) de relais binnen enkele
+    // seconden weer terugzetten naar de vaste "uit"-stand van een leeg schema.
+    if (has_time && day_enabled && on == should_be_on) {
+        s_override_active &= ~(1 << relay_index);
+        s_override_show_badge &= ~(1 << relay_index);
+        s_override_base_valid &= ~(1 << relay_index);
+        if (s_override_timer[relay_index]) {
+            esp_timer_stop(s_override_timer[relay_index]); // negeer fout als hij niet liep
+        }
+        relay_set_state(relay_index, on);
+        leds_update();
+        ws_broadcast_all_relay_states();
+        display_update_relay_states();
+        ESP_LOGI(TAG, "Relay %d gezet (komt overeen met schema): %s", relay_index + 1, on ? "AAN" : "UIT");
+        return;
+    }
+
     s_override_active |= (1 << relay_index);
     s_override_base_valid &= ~(1 << relay_index);
+    s_override_start_us[relay_index] = esp_timer_get_time();
+
+    // Het "Negeert schema"-label wordt alleen getoond als er voor vandaag ook echt
+    // een actief schema is om af te wijken. Zonder schema is er niets te negeren —
+    // de override blijft intern wel actief (bescherming tegen check_relay_schedule),
+    // maar zonder badge en zonder timeout (zie hieronder).
+    if (day_enabled) s_override_show_badge |= (1 << relay_index);
+    else             s_override_show_badge &= ~(1 << relay_index);
+
+    if (s_override_timer[relay_index]) {
+        esp_timer_stop(s_override_timer[relay_index]); // negeer fout als hij niet liep
+    }
+    // De ingestelde timeout geldt uitsluitend voor vroegtijdig AANzetten terwijl het
+    // schema voor vandaag actief is en UIT voorschrijft. Vroegtijdig UITzetten terwijl
+    // het schema AAN voorschrijft, of een dag zonder schema, blijft — net als
+    // timeout=0 — gelden tot de eerstvolgende schema-overgang (check_relay_schedule()).
+    uint16_t timeout_s = (day_enabled && on && !should_be_on)
+                          ? settings_get()->relay_override_timeout_s[relay_index]
+                          : 0;
+    if (timeout_s > 0) {
+        if (!s_override_timer[relay_index]) {
+            const esp_timer_create_args_t ta = {
+                .callback = override_timeout_cb,
+                .arg      = (void *)(intptr_t)relay_index,
+                .name     = "override_to",
+            };
+            esp_timer_create(&ta, &s_override_timer[relay_index]);
+        }
+        esp_timer_start_once(s_override_timer[relay_index], (uint64_t)timeout_s * 1000000ULL);
+    }
 
     if (on) {
         s_override_state |= (1 << relay_index);
@@ -83,16 +188,22 @@ void relay_override_set(uint8_t relay_index, bool on)
     ESP_LOGI(TAG, "Override active for relay %d: state %s", relay_index + 1, on ? "ON" : "OFF");
 }
 
+// Wordt alleen gebruikt voor de UI-badge ("Negeert schema") — geeft dus terug of de
+// override een actief schema negeert, niet of er intern een override-vlag staat.
 bool relay_override_is_active(uint8_t relay_index)
 {
     if (relay_index >= NUM_RELAYS) return false;
-    return (s_override_active >> relay_index) & 1;
+    return (s_override_show_badge >> relay_index) & 1;
 }
 
 void relay_override_cancel(uint8_t relay_index)
 {
     if (relay_index >= NUM_RELAYS) return;
     s_override_active &= ~(1 << relay_index);
+    s_override_show_badge &= ~(1 << relay_index);
+    if (s_override_timer[relay_index]) {
+        esp_timer_stop(s_override_timer[relay_index]); // negeer fout als hij niet liep
+    }
     ws_broadcast_all_relay_states();
     ESP_LOGI(TAG, "Override for relay %d cancelled by user", relay_index + 1);
 }
@@ -208,7 +319,9 @@ static void switch_task(void *arg)
     mcp_read_reg(MCP23017_GPIOA, &port);
     uint8_t debounced = ~port; // invert: PORTA-pin laag = schakelaar gesloten = actief
 
+    const settings_t *cfg = settings_get();
     for (int i = 0; i < NUM_RELAYS; i++) {
+        if (cfg->relay_switch_type[i] == SWITCH_TYPE_PULSE) continue; // pulsdrukker: geen init-override
         if ((debounced >> i) & 1)
             relay_override_set(i, true);
     }
@@ -224,12 +337,21 @@ static void switch_task(void *arg)
             continue;
         uint8_t raw = ~port;
 
+        cfg = settings_get();
         uint8_t changed = raw ^ debounced;
         for (int i = 0; i < NUM_RELAYS; i++) {
             if ((changed >> i) & 1) {
-                bool on = (raw >> i) & 1;
-                relay_override_set(i, on);
-                ESP_LOGI(TAG, "Schakelaar %d -> %s", i + 1, on ? "AAN" : "UIT");
+                bool now_on = (raw >> i) & 1;
+                if (cfg->relay_switch_type[i] == SWITCH_TYPE_PULSE) {
+                    if (now_on) { // alleen de indruk-flank togglet; loslaten wordt genegeerd
+                        bool new_state = !relay_get_state(i);
+                        relay_override_set(i, new_state);
+                        ESP_LOGI(TAG, "Drukknop %d ingedrukt -> toggle: %s", i + 1, new_state ? "AAN" : "UIT");
+                    }
+                } else {
+                    relay_override_set(i, now_on);
+                    ESP_LOGI(TAG, "Schakelaar %d -> %s", i + 1, now_on ? "AAN" : "UIT");
+                }
             }
         }
         debounced = raw;
@@ -241,35 +363,19 @@ static void check_relay_schedule(void)
 {
     if (!time_sync_is_synced()) return;
 
-    struct tm t;
-    time_sync_get_localtime(&t);
-
-    int dow = (t.tm_wday + 6) % 7;
-    int now_min = t.tm_hour * 60 + t.tm_min;
-
-    const settings_t* cfg = settings_get();
     bool state_changed = false;
 
     for (int i = 0; i < NUM_RELAYS; i++) {
-        const relay_schedule_t* relay_sched = &cfg->schedules[i];
-        const day_schedule_t* day = &relay_sched->days[dow];
         bool is_override = (s_override_active >> i) & 1;
-
-        bool should_be_on = false;
-        if (day->enabled) {
-            int on_min = day->on_hour * 60 + day->on_min;
-            int off_min = day->off_hour * 60 + day->off_min;
-            if (on_min < off_min) {
-                should_be_on = (now_min >= on_min && now_min < off_min);
-            } else {
-                should_be_on = (now_min >= on_min || now_min < off_min);
-            }
-        }
+        bool should_be_on = schedule_should_be_on(i);
 
         bool current_state = relay_get_state(i);
         bool new_state = current_state;
 
         if (is_override) {
+            // De exacte override-timeout wordt afgehandeld door override_timeout_cb()
+            // (esp_timer). Hier alleen nog de schema-overgang detecteren die de
+            // override direct moet beëindigen, ongeacht of er een timeout is ingesteld.
             bool base_valid = (s_override_base_valid >> i) & 1;
             if (!base_valid) {
                 if (should_be_on) { s_override_base_schedule |= (1 << i); }
@@ -280,6 +386,7 @@ static void check_relay_schedule(void)
                 if (should_be_on != base_schedule_state) {
                     ESP_LOGI(TAG, "Schedule transition on relay %d: override cancelled.", i + 1);
                     s_override_active &= ~(1 << i);
+                    s_override_show_badge &= ~(1 << i);
                     new_state = should_be_on;
                 }
             }
@@ -325,6 +432,7 @@ static void activate_ap_mode(void)
     wifi_manager_start_ap();
     ota_server_start();
     update_status_led();
+    display_set_ip("192.168.4.1");
     display_show_qr_ap();
 }
 
@@ -335,6 +443,7 @@ static void deactivate_ap_mode(void)
     s_wifi_no_creds = false;
     wifi_manager_stop_ap();
     display_hide_qr_ap();
+    display_set_ip(NULL);
     update_status_led();
     ESP_LOGI(TAG, "AP modus gestopt");
 }
@@ -347,6 +456,7 @@ static void wifi_event_cb(wifi_mgr_event_t event, void* arg)
         ESP_LOGI(TAG, "WiFi connected");
         s_wifi_connected = true;
         s_wifi_no_creds  = false;
+        display_set_ip(wifi_manager_get_ip_str());
         xTaskCreate(wifi_startup_task, "wifi_startup", 4096, NULL, 5, NULL);
         break;
     case WIFI_MGR_EVENT_NO_CREDENTIALS:
@@ -360,6 +470,7 @@ static void wifi_event_cb(wifi_mgr_event_t event, void* arg)
             wifi_manager_start_ap();
             captive_portal_start();
             update_status_led();
+            display_set_ip("192.168.4.1");
             display_show_qr_ap();
         }
         break;
@@ -380,6 +491,7 @@ static void wifi_event_cb(wifi_mgr_event_t event, void* arg)
     case WIFI_MGR_EVENT_DISCONNECTED:
         ESP_LOGW(TAG, "WiFi disconnected");
         s_wifi_connected = false;
+        display_set_ip(NULL);
         update_status_led();
         break;
     default:
@@ -390,8 +502,29 @@ static void wifi_event_cb(wifi_mgr_event_t event, void* arg)
 /* ── Actionbutton (BOOT-knop) ───────────────────────────────────────────── */
 static void button_single_click_cb(void *arg, void *data)
 {
-    display_next_page();
+    if (s_url_qr_showing) {
+        // URL QR zichtbaar → terug naar home
+        display_hide_qr_ap();
+        s_url_qr_showing = false;
+    } else if (s_ap_active && display_qr_is_showing()) {
+        // AP-QR zichtbaar → terug naar home (AP blijft actief; long press stopt AP)
+        display_hide_qr_ap();
+    } else if (s_wifi_connected) {
+        // WiFi verbonden → toggle URL QR
+        const char *ip = wifi_manager_get_ip_str();
+        if (ip) {
+            char url[32];
+            snprintf(url, sizeof(url), "http://%s/", ip);
+            display_show_qr_url(url);
+            s_url_qr_showing = true;
+        }
+    } else {
+        display_next_page();
+    }
 }
+
+static bool s_btn_restart_armed = false; // 5s gehaald, loslaten = herstart
+static bool s_btn_factory_armed = false; // 10s gehaald, loslaten = fabrieksinst.
 
 static void button_long_press_cb(void *arg, void *data)
 {
@@ -417,6 +550,46 @@ static void button_long_press_cb(void *arg, void *data)
     }
 }
 
+static void button_warn_5s_cb(void *arg, void *data)
+{
+    // Ruim eventueel actief QR-scherm op; 5s vastgehouden is altijd bewust
+    if (s_url_qr_showing) {
+        display_hide_qr_ap();
+        s_url_qr_showing = false;
+    } else if (display_qr_is_showing()) {
+        display_hide_qr_ap();
+    }
+    s_btn_restart_armed = true;
+    s_btn_factory_armed = false;
+    ESP_LOGI(TAG, "Long press 5s — waarschuwing: herstart bij loslaten");
+    display_show_restart_warning(false);
+}
+
+static void button_warn_10s_cb(void *arg, void *data)
+{
+    if (!s_btn_restart_armed) return;
+    s_btn_factory_armed = true;
+    ESP_LOGI(TAG, "Long press 10s — waarschuwing: fabrieksinstellingen bij loslaten");
+    display_show_restart_warning(true);
+}
+
+static void button_longpress_up_cb(void *arg, void *data)
+{
+    if (!s_btn_restart_armed) return;
+    bool do_factory = s_btn_factory_armed;
+    s_btn_restart_armed = false;
+    s_btn_factory_armed = false;
+    display_hide_restart_warning();
+    if (do_factory) {
+        ESP_LOGI(TAG, "Knop: fabrieksinstellingen herstellen en herstart");
+        settings_reset();
+    } else {
+        ESP_LOGI(TAG, "Knop: herstart");
+    }
+    vTaskDelay(pdMS_TO_TICKS(100));
+    esp_restart();
+}
+
 static void register_button(gpio_num_t gpio)
 {
     button_config_t btn_cfg = {0};
@@ -429,9 +602,15 @@ static void register_button(gpio_num_t gpio)
         ESP_LOGW(TAG, "Button init failed (GPIO %d)", gpio);
         return;
     }
-    button_event_args_t long_press_args = { .long_press.press_time = 2000 };
-    iot_button_register_cb(btn, BUTTON_SINGLE_CLICK,    NULL,            button_single_click_cb, NULL);
-    iot_button_register_cb(btn, BUTTON_LONG_PRESS_START, &long_press_args, button_long_press_cb,  NULL);
+    button_event_args_t lp2s_args  = { .long_press.press_time =  2000 };
+    button_event_args_t lp5s_args  = { .long_press.press_time =  5000 };
+    button_event_args_t lp10s_args = { .long_press.press_time = 10000 };
+    button_event_args_t lpu5s_args = { .long_press.press_time =  5000 };
+    iot_button_register_cb(btn, BUTTON_SINGLE_CLICK,     NULL,          button_single_click_cb,  NULL);
+    iot_button_register_cb(btn, BUTTON_LONG_PRESS_START, &lp2s_args,   button_long_press_cb,    NULL);
+    iot_button_register_cb(btn, BUTTON_LONG_PRESS_START, &lp5s_args,   button_warn_5s_cb,       NULL);
+    iot_button_register_cb(btn, BUTTON_LONG_PRESS_START, &lp10s_args,  button_warn_10s_cb,      NULL);
+    iot_button_register_cb(btn, BUTTON_LONG_PRESS_UP,    &lpu5s_args,  button_longpress_up_cb,  NULL);
 }
 
 static void action_button_init(void)

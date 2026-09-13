@@ -29,17 +29,16 @@ static esp_err_t schedule_get_handler(httpd_req_t *req);
 static esp_err_t schedule_edit_get_handler(httpd_req_t *req);
 static esp_err_t api_schedule_get_handler(httpd_req_t *req);
 static esp_err_t api_schedule_post_handler(httpd_req_t *req);
-static esp_err_t names_get_handler(httpd_req_t *req);
 static esp_err_t api_names_get_handler(httpd_req_t *req);
 static esp_err_t api_names_post_handler(httpd_req_t *req);
-static esp_err_t update_get_handler(httpd_req_t *req);
 static esp_err_t update_post_handler(httpd_req_t *req);
-static esp_err_t time_get_handler(httpd_req_t *req);
 static esp_err_t api_time_get_handler(httpd_req_t *req);
 static esp_err_t api_time_post_handler(httpd_req_t *req);
 static esp_err_t settings_page_get_handler(httpd_req_t *req);
 static esp_err_t api_settings_get_handler(httpd_req_t *req);
 static esp_err_t api_settings_post_handler(httpd_req_t *req);
+static esp_err_t api_restart_post_handler(httpd_req_t *req);
+static esp_err_t api_factory_reset_post_handler(httpd_req_t *req);
 
 #define FAVICON_LINK "<link rel='icon' type='image/svg+xml' href='/favicon.svg'>"
 
@@ -109,19 +108,19 @@ static esp_err_t status_get_handler(httpd_req_t *req) {
         ".relay-btn{padding:10px 24px;border:none;border-radius:6px;font-size:15px;font-weight:600;cursor:pointer;min-width:80px} .btn-on{background:#009e41;color:#fff} .btn-off{background:#c02727;color:#fff}"
         "</style></head><body>";
     char title[64];
-    snprintf(title, sizeof(title), "%s - %d Relays", app->project_name, NUM_RELAYS);
+    snprintf(title, sizeof(title), "%s - %d Relais", app->project_name, NUM_RELAYS);
     httpd_resp_send_chunk(req, HEAD_PRE, HTTPD_RESP_USE_STRLEN);
     httpd_resp_send_chunk(req, title, HTTPD_RESP_USE_STRLEN);
     httpd_resp_send_chunk(req, HEAD_POST, HTTPD_RESP_USE_STRLEN);
 
     char h1[64];
-    snprintf(h1, sizeof(h1), "<h1>%s - %d Relays</h1>", app->project_name, NUM_RELAYS);
+    snprintf(h1, sizeof(h1), "<h1>%s - %d Relais</h1>", app->project_name, NUM_RELAYS);
     httpd_resp_send_chunk(req, h1, HTTPD_RESP_USE_STRLEN);
 
-    char meta[128]; snprintf(meta, sizeof(meta), "<p class='meta'>Version: %s &bull; Time: %s</p>", app->version, time_str);
+    char meta[128]; snprintf(meta, sizeof(meta), "<p class='meta'>Versie: %s &bull; Tijd: %s</p>", app->version, time_str);
     httpd_resp_send_chunk(req, meta, HTTPD_RESP_USE_STRLEN);
 
-    const char LINKS[] = "<p class='links'><a href='/schedule'>&#x1F551; Schedule</a><a href='/names'>&#x1F3F7; Edit Names</a><a href='/time'>&#x1F550; Tijd instellen</a><a href='/settings'>&#x2699; Instellingen</a><a href='/update'>&#x2B06; Firmware Update</a></p>";
+    const char LINKS[] = "<p class='links'><a href='/schedule'>&#x1F551; Schema</a><a href='/settings'>&#x2699; Instellingen</a></p>";
     httpd_resp_send_chunk(req, LINKS, HTTPD_RESP_USE_STRLEN);
 
     httpd_resp_send_chunk(req, "<div class='grid'>", HTTPD_RESP_USE_STRLEN);
@@ -133,7 +132,7 @@ static esp_err_t status_get_handler(httpd_req_t *req) {
     }
     httpd_resp_send_chunk(req, "</div>", HTTPD_RESP_USE_STRLEN);
 
-    const char SCRIPT[] = "<script>function applyState(d){for(let i=0;i<8;i++){const on=d.states&(1<<i),ovr=d.override&(1<<i),rs=document.getElementById('rs'+i),ro=document.getElementById('ro'+i),rb=document.getElementById('rb'+i);if(!rs||!ro||!rb)continue;rs.textContent=on?'ON':'OFF';rs.style.color=on?'#00aa44':'#cc2222';ro.textContent=ovr?'Override':'';rb.textContent=on?'OFF':'ON';rb.className=on?'relay-btn btn-off':'relay-btn btn-on';}}function connectWS(){const ws=new WebSocket('ws://'+location.host+'/ws');ws.onmessage=e=>applyState(JSON.parse(e.data));ws.onclose=()=>setTimeout(connectWS,2e3);ws.onerror=()=>ws.close()}function toggleRelay(i){const on=document.getElementById('rs'+i).textContent==='OFF';fetch('/api/relay',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({relay:i,on:on})})}connectWS()</script></body></html>";
+    const char SCRIPT[] = "<script>function applyState(d){for(let i=0;i<8;i++){const on=d.states&(1<<i),ovr=d.override&(1<<i),rs=document.getElementById('rs'+i),ro=document.getElementById('ro'+i),rb=document.getElementById('rb'+i);if(!rs||!ro||!rb)continue;rs.textContent=on?'AAN':'UIT';rs.style.color=on?'#00aa44':'#cc2222';ro.textContent=ovr?'Negeert schema':'';rb.textContent=on?'UIT':'AAN';rb.className=on?'relay-btn btn-off':'relay-btn btn-on';}}function connectWS(){const ws=new WebSocket('ws://'+location.host+'/ws');ws.onmessage=e=>applyState(JSON.parse(e.data));ws.onclose=()=>setTimeout(connectWS,2e3);ws.onerror=()=>ws.close()}function toggleRelay(i){const on=document.getElementById('rs'+i).textContent==='UIT';fetch('/api/relay',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({relay:i,on:on})})}connectWS()</script></body></html>";
     httpd_resp_send_chunk(req, SCRIPT, HTTPD_RESP_USE_STRLEN);
     return httpd_resp_send_chunk(req, NULL, 0);
 }
@@ -201,18 +200,18 @@ static esp_err_t schedule_edit_get_handler(httpd_req_t *req) {
     httpd_resp_send_chunk(req, PAGE, HTTPD_RESP_USE_STRLEN);
 
     char title[128];
-    snprintf(title, sizeof(title), "<h1>Edit Schedule: Relay %d</h1><form id='f'>", relay_index + 1);
+    snprintf(title, sizeof(title), "<h1>Schema bewerken: Relay %d</h1><form id='f'>", relay_index + 1);
     httpd_resp_send_chunk(req, title, HTTPD_RESP_USE_STRLEN);
 
-    static const char *DAY_NL[] = {"Mon","Tue","Wed","Thu","Fri","Sat","Sun"};
+    static const char *DAY_NL[] = {"ma","di","wo","do","vr","za","zo"};
     char day_html[512];
     for (int i=0; i<7; i++) {
-        snprintf(day_html, sizeof(day_html), "<div class='day'><div class='day-hdr'><span class='day-name'>%s</span><label class='switch'><input type='checkbox' name='en%d'><span class='slider'></span></label></div><div class='times'><div class='time-field'><label>ON</label><input type='time' name='on%d'></div><div class='time-field'><label>OFF</label><input type='time' name='off%d'></div></div></div>", DAY_NL[i], i, i, i);
+        snprintf(day_html, sizeof(day_html), "<div class='day'><div class='day-hdr'><span class='day-name'>%s</span><label class='switch'><input type='checkbox' name='en%d'><span class='slider'></span></label></div><div class='times'><div class='time-field'><label>AAN</label><input type='time' name='on%d'></div><div class='time-field'><label>UIT</label><input type='time' name='off%d'></div></div></div>", DAY_NL[i], i, i, i);
         httpd_resp_send_chunk(req, day_html, HTTPD_RESP_USE_STRLEN);
     }
 
     char SCRIPT[2048];
-    snprintf(SCRIPT, sizeof(SCRIPT), "<button type='submit'>Save</button></form><p id='msg'></p><script>var msg=document.getElementById('msg'),relayIdx=%d;fetch('/api/schedule?relay='+relayIdx).then(r=>r.json()).then(d=>{for(var i=0;i<7;i++){document.getElementsByName('en'+i)[0].checked=d[i].en;document.getElementsByName('on'+i)[0].value=d[i].on;document.getElementsByName('off'+i)[0].value=d[i].off;}}).catch(console.error);document.getElementById('f').onsubmit=function(e){e.preventDefault();var days=[];for(var i=0;i<7;i++)days.push({en:document.getElementsByName('en'+i)[0].checked,on:document.getElementsByName('on'+i)[0].value,off:document.getElementsByName('off'+i)[0].value});fetch('/api/schedule?relay='+relayIdx,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(days)}).then(r=>{msg.className=r.ok?'ok':'err';msg.textContent=r.ok?'Saved!':'Error'}).catch(e=>{msg.className='err';msg.textContent='Error'})};</script></body></html>", relay_index);
+    snprintf(SCRIPT, sizeof(SCRIPT), "<button type='submit'>Opslaan</button></form><p id='msg'></p><script>var msg=document.getElementById('msg'),relayIdx=%d;fetch('/api/schedule?relay='+relayIdx).then(r=>r.json()).then(d=>{for(var i=0;i<7;i++){document.getElementsByName('en'+i)[0].checked=d[i].en;document.getElementsByName('on'+i)[0].value=d[i].on;document.getElementsByName('off'+i)[0].value=d[i].off;}}).catch(console.error);document.getElementById('f').onsubmit=function(e){e.preventDefault();var days=[];for(var i=0;i<7;i++)days.push({en:document.getElementsByName('en'+i)[0].checked,on:document.getElementsByName('on'+i)[0].value,off:document.getElementsByName('off'+i)[0].value});fetch('/api/schedule?relay='+relayIdx,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(days)}).then(r=>{msg.className=r.ok?'ok':'err';msg.textContent=r.ok?'Opgeslagen!':'Fout'}).catch(e=>{msg.className='err';msg.textContent='Fout'})};</script></body></html>", relay_index);
     httpd_resp_send_chunk(req, SCRIPT, HTTPD_RESP_USE_STRLEN);
     return httpd_resp_send_chunk(req, NULL, 0);
 }
@@ -260,80 +259,16 @@ static esp_err_t api_schedule_post_handler(httpd_req_t *req) {
     return ESP_OK;
 }
 
-static esp_err_t names_get_handler(httpd_req_t *req) {
-    httpd_resp_set_type(req, "text/html");
-    static const char PAGE[] =
-        "<!DOCTYPE html><html><head><meta charset='utf-8'>"
-        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-        FAVICON_LINK
-        "<title>Relay instellingen</title>"
-        "<style>"
-        "body{font-family:sans-serif;background:#1a1a2e;color:#ccc;padding:16px}"
-        "h1{color:#00aa44}"
-        ".relay-row{background:#222233;border-radius:8px;padding:12px;margin-bottom:10px;max-width:480px}"
-        ".relay-title{color:#fff;font-weight:bold;margin-bottom:8px}"
-        ".field-row{display:grid;grid-template-columns:110px 1fr;align-items:center;gap:8px;margin-bottom:6px}"
-        "label{color:#888;font-size:13px}"
-        "input,select{width:100%;background:#111;color:#fff;border:1px solid #333;border-radius:6px;padding:8px;box-sizing:border-box}"
-        ".pulse-row{display:none}"
-        "button{padding:14px 24px;background:#00aa44;color:#fff;border:none;border-radius:8px;font-size:16px;cursor:pointer;margin-top:8px;max-width:480px;width:100%}"
-        "#msg{text-align:center;margin-top:12px;min-height:20px}"
-        ".ok{color:#00aa44}.err{color:#c22}"
-        ".back{color:#00aa44;text-decoration:none;margin-bottom:16px;display:inline-block}"
-        "</style></head><body>"
-        "<a class='back' href='/'>&larr; Terug</a>"
-        "<h1>Relay instellingen</h1>"
-        "<form id='f'></form><p id='msg'></p>"
-        "<script>"
-        "const form=document.getElementById('f'),msg=document.getElementById('msg');"
-        "let n=0;"
-        "function updatePulse(i){"
-        "  const t=parseInt(document.getElementById('type'+i).value);"
-        "  document.getElementById('pr'+i).style.display=t===1?'grid':'none';"
-        "}"
-        "fetch('/api/names').then(r=>r.json()).then(data=>{"
-        "  n=data.length;"
-        "  data.forEach((d,i)=>{"
-        "    const row=document.createElement('div');row.className='relay-row';"
-        "    row.innerHTML="
-        "      `<div class='relay-title'>Relay ${i+1}</div>`"
-        "      +`<div class='field-row'><label>Naam</label><input type='text' id='nm${i}' value='${d.name}' maxlength='31'></div>`"
-        "      +`<div class='field-row'><label>Type</label><select id='type${i}' onchange='updatePulse(${i})'>`"
-        "        +`<option value='0'${d.type===0?' selected':''}>Normaal</option>`"
-        "        +`<option value='1'${d.type===1?' selected':''}>Bistabiel (impuls)</option>`"
-        "        +`</select></div>`"
-        "      +`<div class='field-row pulse-row' id='pr${i}'><label>Puls (ms)</label>`"
-        "        +`<input type='number' id='pm${i}' value='${d.pulse_ms}' min='50' max='5000' step='50'></div>`;"
-        "    form.appendChild(row);"
-        "    if(d.type===1)document.getElementById('pr'+i).style.display='grid';"
-        "  });"
-        "  const btn=document.createElement('button');btn.type='submit';btn.textContent='Opslaan';form.appendChild(btn);"
-        "});"
-        "form.onsubmit=e=>{"
-        "  e.preventDefault();"
-        "  const data=[];"
-        "  for(let i=0;i<n;i++)data.push({"
-        "    name:document.getElementById('nm'+i).value,"
-        "    type:parseInt(document.getElementById('type'+i).value),"
-        "    pulse_ms:parseInt(document.getElementById('pm'+i).value)||1000"
-        "  });"
-        "  fetch('/api/names',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})"
-        "    .then(r=>{msg.className=r.ok?'ok':'err';return r.text();})"
-        "    .then(t=>{msg.textContent=t;})"
-        "    .catch(()=>{msg.className='err';msg.textContent='Request mislukt';});"
-        "};"
-        "</script></body></html>";
-    return httpd_resp_send(req, PAGE, HTTPD_RESP_USE_STRLEN);
-}
-
 static esp_err_t api_names_get_handler(httpd_req_t *req) {
     const settings_t *s = settings_get();
     cJSON *root = cJSON_CreateArray();
     for (int i = 0; i < NUM_RELAYS; i++) {
         cJSON *obj = cJSON_CreateObject();
-        cJSON_AddStringToObject(obj, "name",     s->relay_names[i]);
-        cJSON_AddNumberToObject(obj, "type",     s->relay_type[i]);
-        cJSON_AddNumberToObject(obj, "pulse_ms", s->relay_pulse_ms[i]);
+        cJSON_AddStringToObject(obj, "name",        s->relay_names[i]);
+        cJSON_AddNumberToObject(obj, "type",        s->relay_type[i]);
+        cJSON_AddNumberToObject(obj, "pulse_ms",    s->relay_pulse_ms[i]);
+        cJSON_AddNumberToObject(obj, "switch_type", s->relay_switch_type[i]);
+        cJSON_AddNumberToObject(obj, "override_timeout_s", s->relay_override_timeout_s[i]);
         cJSON_AddItemToArray(root, obj);
     }
     char *json_str = cJSON_PrintUnformatted(root);
@@ -359,9 +294,11 @@ static esp_err_t api_names_post_handler(httpd_req_t *req) {
 
     for (int i = 0; i < NUM_RELAYS; i++) {
         cJSON *item = cJSON_GetArrayItem(root, i);
-        cJSON *name_j     = cJSON_GetObjectItem(item, "name");
-        cJSON *type_j     = cJSON_GetObjectItem(item, "type");
-        cJSON *pulse_ms_j = cJSON_GetObjectItem(item, "pulse_ms");
+        cJSON *name_j        = cJSON_GetObjectItem(item, "name");
+        cJSON *type_j        = cJSON_GetObjectItem(item, "type");
+        cJSON *pulse_ms_j    = cJSON_GetObjectItem(item, "pulse_ms");
+        cJSON *switch_type_j = cJSON_GetObjectItem(item, "switch_type");
+        cJSON *override_to_j = cJSON_GetObjectItem(item, "override_timeout_s");
 
         if (cJSON_IsString(name_j) && name_j->valuestring)
             settings_set_relay_name(i, name_j->valuestring);
@@ -372,64 +309,17 @@ static esp_err_t api_names_post_handler(httpd_req_t *req) {
             settings_set_relay_config(i, type, pulse_ms);
             relay_set_config(i, type, pulse_ms);
         }
+
+        if (cJSON_IsNumber(switch_type_j))
+            settings_set_relay_switch_type(i, (uint8_t)switch_type_j->valueint);
+
+        if (cJSON_IsNumber(override_to_j))
+            settings_set_relay_override_timeout(i, (uint16_t)override_to_j->valueint);
     }
 
     cJSON_Delete(root);
     httpd_resp_sendstr(req, "Opgeslagen!");
     return ESP_OK;
-}
-
-static esp_err_t time_get_handler(httpd_req_t *req) {
-    httpd_resp_set_type(req, "text/html");
-    static const char PAGE[] =
-        "<!DOCTYPE html><html><head><meta charset='utf-8'>"
-        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-        FAVICON_LINK
-        "<title>Tijd instellen</title>"
-        "<style>"
-        "body{font-family:sans-serif;background:#1a1a2e;color:#ccc;padding:16px}"
-        "h1{color:#00aa44}"
-        ".box{background:#222233;border-radius:8px;padding:16px;max-width:380px}"
-        "label{display:block;color:#888;font-size:13px;margin-bottom:4px}"
-        "input{width:100%;background:#111;color:#fff;border:1px solid #333;border-radius:6px;"
-        "padding:10px;font-size:16px;box-sizing:border-box;margin-bottom:12px}"
-        "button{padding:14px 24px;background:#00aa44;color:#fff;border:none;border-radius:8px;"
-        "font-size:16px;cursor:pointer;width:100%}"
-        "#msg{text-align:center;margin-top:12px;min-height:20px}"
-        ".ok{color:#00aa44}.err{color:#c22}"
-        ".back{color:#00aa44;text-decoration:none;margin-bottom:16px;display:inline-block}"
-        "</style></head><body>"
-        "<a class='back' href='/'>&larr; Terug</a>"
-        "<h1>Tijd instellen</h1>"
-        "<div class='box'>"
-        "<form id='f'>"
-        "<label>Datum &amp; tijd</label>"
-        "<input type='datetime-local' id='dt' step='1' required>"
-        "<button type='submit'>Opslaan</button>"
-        "</form><p id='msg'></p></div>"
-        "<script>"
-        "const f=document.getElementById('f'),dt=document.getElementById('dt'),msg=document.getElementById('msg');"
-        "function pad(n){return n.toString().padStart(2,'0');}"
-        "fetch('/api/time').then(r=>r.json()).then(d=>{"
-        "  if(d.year<2024){const n=new Date();"
-        "    dt.value=`${n.getFullYear()}-${pad(n.getMonth()+1)}-${pad(n.getDate())}T${pad(n.getHours())}:${pad(n.getMinutes())}:${pad(n.getSeconds())}`;"
-        "  }else{"
-        "    dt.value=`${d.year}-${pad(d.month)}-${pad(d.day)}T${pad(d.hour)}:${pad(d.minute)}:${pad(d.second)}`;"
-        "  }"
-        "});"
-        "f.onsubmit=e=>{"
-        "  e.preventDefault();"
-        "  const [datePart,timePart]=dt.value.split('T');"
-        "  const [y,mo,d]=datePart.split('-').map(Number);"
-        "  const tp=timePart.split(':').map(Number);"
-        "  const body={year:y,month:mo,day:d,hour:tp[0],minute:tp[1],second:tp[2]||0};"
-        "  fetch('/api/time',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})"
-        "    .then(r=>{msg.className=r.ok?'ok':'err';return r.text();})"
-        "    .then(t=>{msg.textContent=t;})"
-        "    .catch(()=>{msg.className='err';msg.textContent='Request mislukt';});"
-        "};"
-        "</script></body></html>";
-    return httpd_resp_send(req, PAGE, HTTPD_RESP_USE_STRLEN);
 }
 
 static esp_err_t api_time_get_handler(httpd_req_t *req) {
@@ -483,72 +373,6 @@ static esp_err_t api_time_post_handler(httpd_req_t *req) {
     time_sync_set_manual(&t);
     httpd_resp_sendstr(req, "Tijd opgeslagen!");
     return ESP_OK;
-}
-
-static const char UPLOAD_PAGE_PRE[] =
-    "<!DOCTYPE html><html><head><meta charset='utf-8'>"
-    "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-    FAVICON_LINK
-    "<title>TimeSwitch OTA</title>"
-    "<style>"
-    "body{font-family:sans-serif;background:#1a1a2e;color:#ccc;"
-    "display:flex;justify-content:center;align-items:center;height:100vh;margin:0}"
-    ".box{background:#222233;padding:2em;border-radius:12px;text-align:center;max-width:400px;width:90%}"
-    "h2{color:#00aa44;margin-top:0}"
-    ".ver{color:#888;font-size:13px;margin-top:-0.5em;margin-bottom:1em}"
-    "input[type=file]{margin:1em 0;color:#ccc}"
-    "button{background:#00aa44;color:#fff;border:none;padding:12px 32px;"
-    "border-radius:6px;font-size:16px;cursor:pointer}"
-    "button:disabled{background:#555}"
-    "#progress{display:none;margin-top:1em}"
-    "#bar{width:100%;height:20px;background:#333;border-radius:10px;overflow:hidden}"
-    "#fill{height:100%;width:0%;background:#00aa44;transition:width 0.3s}"
-    "#status{margin-top:0.5em;font-size:14px}"
-    "</style></head><body><div class='box'>"
-    "<h2>TimeSwitch OTA Update</h2>"
-    "<p class='ver'>Huidige firmware: ";
-
-static const char UPLOAD_PAGE_POST[] =
-    "</p>"
-    "<form id='f'><input type='file' id='fw' accept='.bin'><br>"
-    "<button type='submit' id='btn'>Upload Firmware</button></form>"
-    "<div id='progress'><div id='bar'><div id='fill'></div></div>"
-    "<div id='status'>Uploading...</div></div>"
-    "<script>"
-    "document.getElementById('f').onsubmit=function(e){"
-    "e.preventDefault();"
-    "var f=document.getElementById('fw').files[0];"
-    "if(!f){alert('Selecteer een .bin bestand');return;}"
-    "var xhr=new XMLHttpRequest();"
-    "var p=document.getElementById('progress');"
-    "var fill=document.getElementById('fill');"
-    "var st=document.getElementById('status');"
-    "var btn=document.getElementById('btn');"
-    "btn.disabled=true;p.style.display='block';"
-    "xhr.upload.onprogress=function(e){"
-    "if(e.lengthComputable){var pct=Math.round(e.loaded/e.total*100);"
-    "fill.style.width=pct+'%';st.textContent='Uploading: '+pct+'%';}};"
-    "xhr.onload=function(){"
-    "if(xhr.status==200){"
-    "st.textContent='Gelukt! Apparaat herstart...';fill.style.width='100%';fill.style.background='#00aa44';"
-    "setTimeout(function(){st.textContent='Wachten op apparaat...';fill.style.background='#ff8800';"
-    "var iv=setInterval(function(){fetch('/update').then(function(){clearInterval(iv);"
-    "st.textContent='Apparaat is terug! Herladen...';fill.style.background='#00aa44';"
-    "setTimeout(function(){location.href='/';},500);}).catch(function(){});},2000);},4000);}"
-    "else{st.textContent='Fout: '+xhr.responseText;fill.style.background='#c02727';btn.disabled=false;}};"
-    "xhr.onerror=function(){st.textContent='Upload mislukt';fill.style.background='#c02727';btn.disabled=false;};"
-    "xhr.open('POST','/update',true);"
-    "xhr.setRequestHeader('Content-Type','application/octet-stream');"
-    "xhr.send(f);};"
-    "</script></div></body></html>";
-
-static esp_err_t update_get_handler(httpd_req_t *req) {
-    const esp_app_desc_t *app = esp_app_get_description();
-    httpd_resp_set_type(req, "text/html");
-    httpd_resp_send_chunk(req, UPLOAD_PAGE_PRE, HTTPD_RESP_USE_STRLEN);
-    httpd_resp_send_chunk(req, app->version, HTTPD_RESP_USE_STRLEN);
-    httpd_resp_send_chunk(req, UPLOAD_PAGE_POST, HTTPD_RESP_USE_STRLEN);
-    return httpd_resp_send_chunk(req, NULL, 0);
 }
 
 static void ota_restart_cb(void *arg) { (void)arg; esp_restart(); }
@@ -679,83 +503,272 @@ static esp_err_t settings_page_get_handler(httpd_req_t *req) {
         FAVICON_LINK
         "<title>Instellingen</title>"
         "<style>"
-        "body{font-family:sans-serif;background:#1a1a2e;color:#ccc;padding:16px}"
-        "h1{color:#00aa44}"
-        ".box{background:#222233;border-radius:8px;padding:16px;max-width:420px;margin-bottom:16px}"
-        "h2{color:#aaa;font-size:14px;margin:0 0 12px;text-transform:uppercase;letter-spacing:.05em}"
-        "label{display:flex;align-items:flex-start;gap:10px;cursor:pointer;margin-bottom:14px;line-height:1.4}"
-        "input[type=radio]{margin-top:3px;accent-color:#00aa44}"
-        ".desc{color:#888;font-size:12px;margin-top:2px}"
-        "button{padding:14px 24px;background:#00aa44;color:#fff;border:none;border-radius:8px;"
-        "font-size:16px;cursor:pointer;width:100%;margin-top:4px}"
-        ".note{color:#888;font-size:12px;margin-top:10px}"
-        "#msg,#msg2{text-align:center;margin-top:12px;min-height:20px}"
-        ".ok{color:#00aa44}.err{color:#c22}"
+        "*{box-sizing:border-box}"
+        "body{font-family:sans-serif;background:#1a1a2e;color:#ccc;padding:16px;max-width:520px;margin:0 auto}"
+        "h1{color:#00aa44;margin-bottom:16px}"
         ".back{color:#00aa44;text-decoration:none;margin-bottom:16px;display:inline-block}"
-        ".sl-row{display:flex;align-items:center;gap:12px;margin-bottom:14px}"
-        "input[type=range]{flex:1;accent-color:#00aa44}"
-        ".sl-val{min-width:40px;text-align:right;font-size:16px;color:#fff}"
+        "details{background:#222233;border-radius:10px;margin-bottom:10px;overflow:hidden}"
+        "details[open]{outline:1px solid #333350}"
+        "summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:12px;padding:14px 16px}"
+        "summary::-webkit-details-marker{display:none}"
+        ".ic{font-size:18px;width:22px;text-align:center;flex-shrink:0}"
+        ".hd{flex:1;min-width:0}"
+        ".hd b{color:#fff;font-size:15px;display:block;font-weight:600}"
+        ".hd span{color:#888;font-size:12px;display:block;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"
+        ".chev{color:#888;font-size:13px;transition:transform .15s;flex-shrink:0}"
+        "details[open] .chev{transform:rotate(90deg);color:#00aa44}"
+        ".bd{padding:0 16px 16px}"
+        "label{display:block;color:#888;font-size:13px;margin-bottom:4px}"
+        "input,select{width:100%;background:#111;color:#fff;border:1px solid #333;border-radius:6px;padding:9px 10px;font-size:14px}"
+        "input[type=range]{padding:0;accent-color:#00aa44}"
+        "input[type=file]{padding:8px 0;border:none;background:none}"
+        "button{padding:12px 20px;background:#00aa44;color:#fff;border:none;border-radius:8px;font-size:15px;cursor:pointer;width:100%;margin-top:10px}"
+        "button:disabled{background:#555}"
+        ".btn-warn{background:#e08800}.btn-danger{background:#c22}"
+        ".btn-row{display:flex;gap:8px}.btn-row button{margin-top:0}"
+        ".sl-row{display:flex;align-items:center;gap:12px;margin-bottom:6px}"
+        ".sl-val{min-width:44px;text-align:right;font-size:16px;color:#fff}"
+        ".opt{display:flex;gap:10px;align-items:flex-start;cursor:pointer;margin-bottom:12px;line-height:1.4}"
+        "input[type=radio]{width:auto;margin-top:3px;accent-color:#00aa44}"
+        ".desc{color:#888;font-size:12px;margin-top:2px}"
+        ".relay-card{background:#111;border:1px solid #333;border-radius:8px;padding:10px 12px;margin-bottom:8px}"
+        ".relay-card:last-of-type{margin-bottom:0}"
+        ".relay-name{color:#fff;font-size:13px;font-weight:bold;margin-bottom:8px}"
+        ".field-row{display:grid;grid-template-columns:90px 1fr;align-items:center;gap:8px;margin-bottom:6px}"
+        ".field-row:last-child{margin-bottom:0}"
+        ".field-row label{margin-bottom:0}"
+        ".pulse-row{display:none}"
+        ".note{color:#888;font-size:12px;margin-top:8px}"
+        ".ver-line{display:flex;justify-content:space-between;font-size:13px;color:#888;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid #333}"
+        ".ver-line b{color:#fff}"
+        "#progress{display:none;margin-top:10px}"
+        "#bar{width:100%;height:16px;background:#111;border-radius:8px;overflow:hidden}"
+        "#fill{height:100%;width:0%;background:#00aa44;transition:width .3s}"
+        "#status{margin-top:6px;font-size:13px;color:#888}"
+        "p.msg{text-align:center;margin-top:10px;min-height:16px;font-size:13px}"
+        ".ok{color:#00aa44}.err{color:#c22}"
         "</style></head><body>"
         "<a class='back' href='/'>&larr; Terug</a>"
         "<h1>Instellingen</h1>"
 
-        "<div class='box'>"
-        "<h2>Schermhelderheid</h2>"
-        "<div class='sl-row'>"
-        "<input type='range' id='bl' min='0' max='100' value='50' oninput='blVal.textContent=this.value+\"%\"'>"
-        "<span class='sl-val' id='blVal'>50%</span>"
-        "</div>"
-        "<button onclick='saveBacklight()'>Opslaan</button>"
-        "<p id='msg2'></p>"
-        "</div>"
+        "<details>"
+        "<summary><span class='ic'>&#x1F50C;</span><span class='hd'><b>Relais instellingen</b><span id='relaySum'>...</span></span><span class='chev'>&#9656;</span></summary>"
+        "<div class='bd'><div id='relayList'></div><button onclick='saveRelays()'>Opslaan</button><p class='msg' id='msgRelay'></p></div>"
+        "</details>"
 
-        "<div class='box'>"
-        "<h2>WiFi-modus</h2>"
+        "<details>"
+        "<summary><span class='ic'>&#x1F500;</span><span class='hd'><b>Schakelaars instellingen</b><span id='swSum'>...</span></span><span class='chev'>&#9656;</span></summary>"
+        "<div class='bd'><div id='switchList'></div><button onclick='saveSwitches()'>Opslaan</button><p class='msg' id='msgSwitch'></p></div>"
+        "</details>"
+
+        "<details>"
+        "<summary><span class='ic'>&#x1F506;</span><span class='hd'><b>Schermhelderheid</b><span id='blSum'>...</span></span><span class='chev'>&#9656;</span></summary>"
+        "<div class='bd'>"
+        "<div class='sl-row'><input type='range' id='bl' min='0' max='100' value='50' oninput='blVal.textContent=this.value+\"%\"'><span class='sl-val' id='blVal'>50%</span></div>"
+        "<button onclick='saveBacklight()'>Opslaan</button>"
+        "<p class='msg' id='msg2'></p>"
+        "</div></details>"
+
+        "<details>"
+        "<summary><span class='ic'>&#x1F4F6;</span><span class='hd'><b>WiFi-modus</b><span id='wmSum'>...</span></span><span class='chev'>&#9656;</span></summary>"
+        "<div class='bd'>"
         "<form id='f'>"
-        "<label><input type='radio' name='wm' value='1' id='wm1'>"
-        "<div><div>WiFi altijd inschakelen</div>"
-        "<div class='desc'>Verbindt automatisch met het WiFi-netwerk bij opstarten.</div></div></label>"
-        "<label><input type='radio' name='wm' value='0' id='wm0'>"
-        "<div><div>Standalone &mdash; AP alleen via knop</div>"
-        "<div class='desc'>Geen WiFi bij opstarten. Houd de knop ingedrukt om het configuratie-AP tijdelijk te activeren.</div></div></label>"
+        "<label class='opt'><input type='radio' name='wm' value='1' id='wm1'>"
+        "<span><span style='color:#fff'>WiFi altijd inschakelen</span>"
+        "<div class='desc'>Verbindt automatisch met het WiFi-netwerk bij opstarten.</div></span></label>"
+        "<label class='opt'><input type='radio' name='wm' value='0' id='wm0'>"
+        "<span><span style='color:#fff'>Standalone &mdash; AP alleen via knop</span>"
+        "<div class='desc'>Geen WiFi bij opstarten. Houd de knop ingedrukt om het configuratie-AP tijdelijk te activeren.</div></span></label>"
         "<button type='submit'>Opslaan</button>"
-        "</form>"
-        "<p class='note'>&#9432; Instelling wordt actief na herstart.</p>"
-        "<p id='msg'></p>"
-        "</div>"
+        "</form><p class='note'>&#9432; Instelling wordt actief na herstart.</p><p class='msg' id='msg'></p>"
+        "</div></details>"
+
+        "<details>"
+        "<summary><span class='ic'>&#x1F550;</span><span class='hd'><b>Tijd instellen</b><span id='timeSum'>...</span></span><span class='chev'>&#9656;</span></summary>"
+        "<div class='bd'>"
+        "<label>Datum &amp; tijd</label><input type='datetime-local' id='dt' step='1'>"
+        "<button onclick='saveTime()'>Opslaan</button><p class='msg' id='msgTime'></p>"
+        "</div></details>"
+
+        "<details>"
+        "<summary><span class='ic'>&#x2B06;&#xFE0F;</span><span class='hd'><b>Firmware update</b><span id='fwSum'>...</span></span><span class='chev'>&#9656;</span></summary>"
+        "<div class='bd'>"
+        "<div class='ver-line'><span>Huidige firmware</span><b id='fwVer'>...</b></div>"
+        "<input type='file' id='fw' accept='.bin'>"
+        "<button id='btnUp' onclick='doUpload()'>Upload firmware</button>"
+        "<div id='progress'><div id='bar'><div id='fill'></div></div><div id='status'></div></div>"
+        "</div></details>"
+
+        "<details>"
+        "<summary><span class='ic'>&#x26A0;&#xFE0F;</span><span class='hd'><b>Systeem</b><span>Herstart &amp; fabrieksinstellingen</span></span><span class='chev'>&#9656;</span></summary>"
+        "<div class='bd'>"
+        "<div class='btn-row'>"
+        "<button class='btn-warn' onclick='doRestart()'>Herstart apparaat</button>"
+        "<button class='btn-danger' onclick='doFactory()'>Fabrieksinstellingen</button>"
+        "</div><p class='msg' id='sysmsg'></p>"
+        "</div></details>"
 
         "<script>"
+        "var origWm=0,rstP=0,facP=0;"
         "const msg=document.getElementById('msg'),msg2=document.getElementById('msg2');"
-        "const bl=document.getElementById('bl'),blVal=document.getElementById('blVal');"
+        "const sysmsg=document.getElementById('sysmsg');"
+        "const bl=document.getElementById('bl'),blVal=document.getElementById('blVal'),blSum=document.getElementById('blSum');"
+        "const wmSum=document.getElementById('wmSum'),fwSum=document.getElementById('fwSum'),fwVer=document.getElementById('fwVer');"
         "fetch('/api/settings').then(r=>r.json()).then(d=>{"
+        "  origWm=d.wifi_mode;"
         "  document.getElementById('wm'+d.wifi_mode).checked=true;"
-        "  bl.value=d.backlight_pct;blVal.textContent=d.backlight_pct+'%';"
+        "  bl.value=d.backlight_pct;blVal.textContent=d.backlight_pct+'%';blSum.textContent=d.backlight_pct+'%';"
+        "  wmSum.textContent=d.wifi_mode===1?'Altijd ingeschakeld':'Standalone (AP via knop)';"
+        "  fwSum.textContent='v'+d.fw_version+' geïnstalleerd';fwVer.textContent=d.fw_version;"
         "});"
         "function saveBacklight(){"
         "  fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},"
         "    body:JSON.stringify({backlight_pct:parseInt(bl.value)})})"
-        "    .then(r=>{msg2.className=r.ok?'ok':'err';return r.text();})"
-        "    .then(t=>{msg2.textContent=t;})"
-        "    .catch(()=>{msg2.className='err';msg2.textContent='Request mislukt';});"
+        "    .then(r=>{msg2.className='msg '+(r.ok?'ok':'err');return r.text();})"
+        "    .then(t=>{msg2.textContent=t;blSum.textContent=bl.value+'%';})"
+        "    .catch(()=>{msg2.className='msg err';msg2.textContent='Request mislukt';});"
+        "}"
+        "function _doRestart(){"
+        "  fetch('/api/restart',{method:'POST'})"
+        "    .then(()=>{sysmsg.className='msg ok';sysmsg.textContent='Herstarten...';setTimeout(()=>location.reload(),8000);})"
+        "    .catch(()=>{sysmsg.className='msg ok';sysmsg.textContent='Herstarten...';setTimeout(()=>location.reload(),8000);});"
+        "}"
+        "function doRestart(){"
+        "  if(rstP){clearTimeout(rstP);rstP=0;_doRestart();return;}"
+        "  rstP=setTimeout(()=>{rstP=0;sysmsg.textContent='';},5000);"
+        "  sysmsg.className='msg err';sysmsg.textContent='Klik nogmaals om te bevestigen';"
+        "}"
+        "function doFactory(){"
+        "  if(facP){clearTimeout(facP);facP=0;"
+        "    fetch('/api/factory-reset',{method:'POST'})"
+        "    .then(()=>{sysmsg.className='msg ok';sysmsg.textContent='Fabrieksinstellingen hersteld, herstarten...';setTimeout(()=>location.reload(),10000);})"
+        "    .catch(()=>{sysmsg.className='msg ok';sysmsg.textContent='Fabrieksinstellingen hersteld, herstarten...';setTimeout(()=>location.reload(),10000);});"
+        "    return;}"
+        "  facP=setTimeout(()=>{facP=0;sysmsg.textContent='';},5000);"
+        "  sysmsg.className='msg err';sysmsg.textContent='Alle instellingen worden gewist! Klik nogmaals om te bevestigen';"
         "}"
         "document.getElementById('f').onsubmit=e=>{"
         "  e.preventDefault();"
         "  const wm=parseInt(document.querySelector('input[name=wm]:checked').value);"
         "  fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},"
         "    body:JSON.stringify({wifi_mode:wm})})"
-        "    .then(r=>{msg.className=r.ok?'ok':'err';return r.text();})"
-        "    .then(t=>{msg.textContent=t;})"
-        "    .catch(()=>{msg.className='err';msg.textContent='Request mislukt';});"
+        "    .then(r=>{msg.className='msg '+(r.ok?'ok':'err');return r.text();})"
+        "    .then(t=>{"
+        "      wmSum.textContent=wm===1?'Altijd ingeschakeld':'Standalone (AP via knop)';"
+        "      if(wm!==origWm){"
+        "        origWm=wm;"
+        "        msg.innerHTML=t+' &mdash; <a href=\"#\" onclick=\"event.preventDefault();_doRestart()\" style=\"color:#e08800\">Nu herstarten</a>';"
+        "      } else { msg.textContent=t; }"
+        "    })"
+        "    .catch(()=>{msg.className='msg err';msg.textContent='Request mislukt';});"
         "};"
+        "let relayData=[];"
+        "function updatePulse(i){"
+        "  const t=parseInt(document.getElementById('type'+i).value);"
+        "  document.getElementById('pr'+i).style.display=t===1?'grid':'none';"
+        "}"
+        "fetch('/api/names').then(r=>r.json()).then(data=>{"
+        "  relayData=data;"
+        "  document.getElementById('relaySum').textContent=data.length+' relais geconfigureerd';"
+        "  document.getElementById('swSum').textContent=data.length+' schakelaars geconfigureerd';"
+        "  const rl=document.getElementById('relayList'),sl=document.getElementById('switchList');"
+        "  data.forEach((d,i)=>{"
+        "    const rc=document.createElement('div');rc.className='relay-card';"
+        "    rc.innerHTML=`<div class='relay-name'>Relay ${i+1}</div>`"
+        "      +`<div class='field-row'><label>Naam</label><input type='text' id='nm${i}' value='${d.name}' maxlength='31'></div>`"
+        "      +`<div class='field-row'><label>Type</label><select id='type${i}' onchange='updatePulse(${i})'>`"
+        "      +`<option value='0'${d.type===0?' selected':''}>Normaal</option>`"
+        "      +`<option value='1'${d.type===1?' selected':''}>Bistabiel (impuls)</option></select></div>`"
+        "      +`<div class='field-row pulse-row' id='pr${i}'><label>Puls (ms)</label>`"
+        "      +`<input type='number' id='pm${i}' value='${d.pulse_ms}' min='50' max='5000' step='50'></div>`"
+        "      +`<div class='field-row'><label>Schema negeren (s)</label>`"
+        "      +`<input type='number' id='ot${i}' value='${d.override_timeout_s}' min='0' max='65535' step='1'></div>`"
+        "      +`<div class='note'>Alleen van toepassing bij handmatig aanzetten terwijl het schema uit staat. 0 = blijft actief tot de eerstvolgende schema-overgang.</div>`;"
+        "    rl.appendChild(rc);"
+        "    if(d.type===1)document.getElementById('pr'+i).style.display='grid';"
+        "    const sc=document.createElement('div');sc.className='relay-card';"
+        "    sc.innerHTML=`<div class='relay-name'>Relay ${i+1} &mdash; ${d.name}</div>`"
+        "      +`<div class='field-row'><label>Schakelaar</label><select id='sw${i}'>`"
+        "      +`<option value='0'${d.switch_type===0?' selected':''}>Schakelaar (aan/uit)</option>`"
+        "      +`<option value='1'${d.switch_type===1?' selected':''}>Drukknop (puls)</option></select></div>`;"
+        "    sl.appendChild(sc);"
+        "  });"
+        "});"
+        "function saveRelays(){"
+        "  const data=relayData.map((d,i)=>({"
+        "    name:document.getElementById('nm'+i).value,"
+        "    type:parseInt(document.getElementById('type'+i).value),"
+        "    pulse_ms:parseInt(document.getElementById('pm'+i).value)||1000,"
+        "    override_timeout_s:parseInt(document.getElementById('ot'+i).value)||0"
+        "  }));"
+        "  const m=document.getElementById('msgRelay');"
+        "  fetch('/api/names',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})"
+        "    .then(r=>{m.className='msg '+(r.ok?'ok':'err');return r.text();})"
+        "    .then(t=>{m.textContent=t;document.getElementById('relaySum').textContent=data.length+' relais geconfigureerd';})"
+        "    .catch(()=>{m.className='msg err';m.textContent='Request mislukt';});"
+        "}"
+        "function saveSwitches(){"
+        "  const data=relayData.map((d,i)=>({switch_type:parseInt(document.getElementById('sw'+i).value)}));"
+        "  const m=document.getElementById('msgSwitch');"
+        "  fetch('/api/names',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})"
+        "    .then(r=>{m.className='msg '+(r.ok?'ok':'err');return r.text();})"
+        "    .then(t=>{m.textContent=t;})"
+        "    .catch(()=>{m.className='msg err';m.textContent='Request mislukt';});"
+        "}"
+        "const dt=document.getElementById('dt'),msgTime=document.getElementById('msgTime'),timeSum=document.getElementById('timeSum');"
+        "function pad(n){return n.toString().padStart(2,'0');}"
+        "fetch('/api/time').then(r=>r.json()).then(d=>{"
+        "  if(d.year<2024){const n=new Date();"
+        "    dt.value=`${n.getFullYear()}-${pad(n.getMonth()+1)}-${pad(n.getDate())}T${pad(n.getHours())}:${pad(n.getMinutes())}:${pad(n.getSeconds())}`;"
+        "    timeSum.textContent='Niet ingesteld';"
+        "  }else{"
+        "    dt.value=`${d.year}-${pad(d.month)}-${pad(d.day)}T${pad(d.hour)}:${pad(d.minute)}:${pad(d.second)}`;"
+        "    timeSum.textContent=`${pad(d.day)}-${pad(d.month)}-${d.year} ${pad(d.hour)}:${pad(d.minute)}`;"
+        "  }"
+        "});"
+        "function saveTime(){"
+        "  const [datePart,timePart]=dt.value.split('T');"
+        "  const [y,mo,d]=datePart.split('-').map(Number);"
+        "  const tp=timePart.split(':').map(Number);"
+        "  const body={year:y,month:mo,day:d,hour:tp[0],minute:tp[1],second:tp[2]||0};"
+        "  fetch('/api/time',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})"
+        "    .then(r=>{msgTime.className='msg '+(r.ok?'ok':'err');return r.text();})"
+        "    .then(t=>{msgTime.textContent=t;timeSum.textContent=`${pad(d)}-${pad(mo)}-${y} ${pad(tp[0])}:${pad(tp[1])}`;})"
+        "    .catch(()=>{msgTime.className='msg err';msgTime.textContent='Request mislukt';});"
+        "}"
+        "function doUpload(){"
+        "  const f=document.getElementById('fw').files[0];"
+        "  if(!f){alert('Selecteer een .bin bestand');return;}"
+        "  const xhr=new XMLHttpRequest();"
+        "  const p=document.getElementById('progress'),fill=document.getElementById('fill'),st=document.getElementById('status'),btn=document.getElementById('btnUp');"
+        "  btn.disabled=true;p.style.display='block';"
+        "  xhr.upload.onprogress=function(e){"
+        "    if(e.lengthComputable){const pct=Math.round(e.loaded/e.total*100);"
+        "    fill.style.width=pct+'%';st.textContent='Uploading: '+pct+'%';}};"
+        "  xhr.onload=function(){"
+        "    if(xhr.status==200){"
+        "      st.textContent='Gelukt! Apparaat herstart...';fill.style.width='100%';fill.style.background='#00aa44';"
+        "      setTimeout(function(){st.textContent='Wachten op apparaat...';fill.style.background='#ff8800';"
+        "      const iv=setInterval(function(){fetch('/').then(function(){clearInterval(iv);"
+        "      st.textContent='Apparaat is terug! Herladen...';fill.style.background='#00aa44';"
+        "      setTimeout(function(){location.reload();},500);}).catch(function(){});},2000);},4000);}"
+        "    else{st.textContent='Fout: '+xhr.responseText;fill.style.background='#c02727';btn.disabled=false;}};"
+        "  xhr.onerror=function(){st.textContent='Upload mislukt';fill.style.background='#c02727';btn.disabled=false;};"
+        "  xhr.open('POST','/update',true);"
+        "  xhr.setRequestHeader('Content-Type','application/octet-stream');"
+        "  xhr.send(f);"
+        "}"
         "</script></body></html>";
     return httpd_resp_send(req, PAGE, HTTPD_RESP_USE_STRLEN);
 }
 
 static esp_err_t api_settings_get_handler(httpd_req_t *req) {
     const settings_t *s = settings_get();
+    const esp_app_desc_t *app = esp_app_get_description();
     cJSON *root = cJSON_CreateObject();
     cJSON_AddNumberToObject(root, "wifi_mode",     s->wifi_mode);
     cJSON_AddNumberToObject(root, "backlight_pct", s->backlight_pct);
+    cJSON_AddStringToObject(root, "fw_version",    app->version);
     char *json_str = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     httpd_resp_set_type(req, "application/json");
@@ -789,13 +802,34 @@ static esp_err_t api_settings_post_handler(httpd_req_t *req) {
         uint8_t mode = (uint8_t)wm_j->valueint;
         cJSON_Delete(root);
         settings_set_wifi_mode(mode);
-        httpd_resp_sendstr(req, "Opgeslagen! Herstart het apparaat om de wijziging toe te passen.");
+        httpd_resp_sendstr(req, "Opgeslagen.");
         return ESP_OK;
     }
 
     cJSON_Delete(root);
     httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Ongeldig verzoek");
     return ESP_FAIL;
+}
+
+static esp_err_t api_restart_post_handler(httpd_req_t *req)
+{
+    httpd_resp_sendstr(req, "OK");
+    const esp_timer_create_args_t ta = { .callback = ota_restart_cb, .name = "restart" };
+    esp_timer_handle_t t;
+    if (esp_timer_create(&ta, &t) == ESP_OK) esp_timer_start_once(t, 2000000);
+    else esp_restart();
+    return ESP_OK;
+}
+
+static esp_err_t api_factory_reset_post_handler(httpd_req_t *req)
+{
+    settings_reset();
+    httpd_resp_sendstr(req, "OK");
+    const esp_timer_create_args_t ta = { .callback = ota_restart_cb, .name = "factory_rst" };
+    esp_timer_handle_t t;
+    if (esp_timer_create(&ta, &t) == ESP_OK) esp_timer_start_once(t, 2000000);
+    else esp_restart();
+    return ESP_OK;
 }
 
 static esp_err_t captive_redirect_uri_handler(httpd_req_t *req)
@@ -817,28 +851,27 @@ static esp_err_t captive_redirect_handler(httpd_req_t *req, httpd_err_code_t err
 esp_err_t ota_server_start(void) {
     if (s_server) return ESP_OK;
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.stack_size = 8192; config.max_uri_handlers = 25; config.max_open_sockets = 13;
+    config.stack_size = 8192; config.max_uri_handlers = 32; config.max_open_sockets = 13;
     if (httpd_start(&s_server, &config) != ESP_OK) return ESP_FAIL;
 
     httpd_uri_t uris[] = {
         {.uri = "/favicon.svg", .method = HTTP_GET, .handler = favicon_get_handler},
         {.uri = "/", .method = HTTP_GET, .handler = status_get_handler},
-        {.uri = "/update", .method = HTTP_GET, .handler = update_get_handler},
         {.uri = "/update", .method = HTTP_POST, .handler = update_post_handler},
         {.uri = "/schedule", .method = HTTP_GET, .handler = schedule_get_handler},
         {.uri = "/schedule-edit", .method = HTTP_GET, .handler = schedule_edit_get_handler},
         {.uri = "/api/schedule", .method = HTTP_GET, .handler = api_schedule_get_handler},
         {.uri = "/api/schedule", .method = HTTP_POST, .handler = api_schedule_post_handler},
         {.uri = "/api/relay", .method = HTTP_POST, .handler = api_relay_post_handler},
-        {.uri = "/names", .method = HTTP_GET, .handler = names_get_handler},
         {.uri = "/api/names", .method = HTTP_GET, .handler = api_names_get_handler},
         {.uri = "/api/names", .method = HTTP_POST, .handler = api_names_post_handler},
-        {.uri = "/time", .method = HTTP_GET, .handler = time_get_handler},
         {.uri = "/api/time", .method = HTTP_GET, .handler = api_time_get_handler},
         {.uri = "/api/time", .method = HTTP_POST, .handler = api_time_post_handler},
         {.uri = "/settings", .method = HTTP_GET, .handler = settings_page_get_handler},
         {.uri = "/api/settings", .method = HTTP_GET, .handler = api_settings_get_handler},
         {.uri = "/api/settings", .method = HTTP_POST, .handler = api_settings_post_handler},
+        {.uri = "/api/restart", .method = HTTP_POST, .handler = api_restart_post_handler},
+        {.uri = "/api/factory-reset", .method = HTTP_POST, .handler = api_factory_reset_post_handler},
         {.uri = "/ws", .method = HTTP_GET, .handler = ws_handler, .is_websocket = true, .handle_ws_control_frames = true}
     };
     for (int i = 0; i < sizeof(uris)/sizeof(uris[0]); i++) httpd_register_uri_handler(s_server, &uris[i]);

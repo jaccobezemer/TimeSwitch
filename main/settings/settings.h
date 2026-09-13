@@ -26,6 +26,8 @@ typedef struct {
     char             relay_names[NUM_RELAYS][RELAY_NAME_MAX_LEN];
     uint8_t          relay_type[NUM_RELAYS];     // RELAY_TYPE_NORMAL of RELAY_TYPE_IMPULSE
     uint16_t         relay_pulse_ms[NUM_RELAYS]; // Puls-duur in ms (alleen voor IMPULSE)
+    uint8_t          relay_switch_type[NUM_RELAYS]; // SWITCH_TYPE_MAINTAINED of SWITCH_TYPE_PULSE
+    uint16_t         relay_override_timeout_s[NUM_RELAYS]; // 0 = tot volgend schema-event
 } settings_t;
 
 esp_err_t           settings_init(void);
@@ -34,6 +36,8 @@ esp_err_t           settings_set_wifi(const char *ssid, const char *password);
 esp_err_t           settings_set_schedule_for_relay(uint8_t relay_index, const relay_schedule_t *schedule);
 esp_err_t           settings_set_relay_name(uint8_t relay_index, const char* name);
 esp_err_t           settings_set_relay_config(uint8_t relay_index, uint8_t type, uint16_t pulse_ms);
+esp_err_t           settings_set_relay_switch_type(uint8_t relay_index, uint8_t switch_type);
+esp_err_t           settings_set_relay_override_timeout(uint8_t relay_index, uint16_t timeout_s);
 esp_err_t           settings_set_wifi_mode(uint8_t mode);
 esp_err_t           settings_set_backlight_pct(uint8_t pct);
 esp_err_t           settings_reset(void);
