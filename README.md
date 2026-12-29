@@ -191,3 +191,17 @@ idf.py -p <poort> flash monitor
 ## OTA update
 
 Ga naar **Instellingen → Firmware update**, selecteer een `.bin`-bestand en klik op Upload. Een voortgangsbalk toont de uploadstatus. Na een succesvolle flash herstart het apparaat automatisch en wacht de browser tot het apparaat weer online is.
+
+## Documentatie van de onderdelen
+
+- LILYGO T7-S3 (schema en pinmap): [Xinyuan-LilyGO/T7-S3](https://github.com/Xinyuan-LilyGO/T7-S3)
+- MCP23017 (datasheet): [Microchip](https://www.microchip.com/en-us/product/mcp23017)
+
+## Licentie
+
+Copyright 2026 Jacco Bezemer. Uitgebracht onder de [Mozilla Public License 2.0](LICENSE).
+
+Dit project begon met het voorbeeld [esp32-2432S028R](https://github.com/limpens/esp32-2432S028R) van limpens
+(MIT, Copyright (c) 2024 limpens).
+
+Gebruik op eigen risico: er is geen garantie, zie de licentietekst.

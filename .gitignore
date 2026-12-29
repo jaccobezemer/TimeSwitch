@@ -19,3 +19,7 @@ sdkconfig.old
 __pycache__/
 
 CLAUDE.md
+
+# Documenten en afbeeldingen van fabrikanten: alleen lokaal
+docs/*.pdf
+images/t7-s3_*
